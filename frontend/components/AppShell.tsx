@@ -55,7 +55,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
 const PAGES: { prefix: string; title: string; subtitle: string; schoolScoped: boolean }[] = [
   { prefix: "/analytics", title: "Ringkasan sekolah", subtitle: "Gambaran umum sekolah dan kualitas data", schoolScoped: true },
   { prefix: "/dashboard/siswa", title: "Absensi siswa", subtitle: "Kehadiran harian siswa dari School ID", schoolScoped: true },
-  { prefix: "/dashboard/guru", title: "Absensi guru", subtitle: "Presensi masuk-pulang guru dari School ID", schoolScoped: true },
+  { prefix: "/dashboard/guru", title: "Absensi guru", subtitle: "Kehadiran mengajar guru: jadwal pelajaran vs Presensi Per Mapel", schoolScoped: true },
   { prefix: "/dashboard/mapel", title: "Monitoring mapel", subtitle: "Sesi pelajaran, guru mengajar, dan kehadiran per mata pelajaran", schoolScoped: true },
   { prefix: "/settings", title: "Pengaturan sekolah", subtitle: "Jam sekolah dan sinkronisasi School ID", schoolScoped: true },
   { prefix: "/admin/users", title: "Pengguna", subtitle: "Akun dan hak akses per sekolah", schoolScoped: false },

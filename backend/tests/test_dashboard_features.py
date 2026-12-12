@@ -177,3 +177,57 @@ class NonLessonTests(unittest.TestCase):
             self.assertTrue(is_non_lesson(name), name)
         for name in ("Matematika", "Pendidikan Agama dan Budi Pekerti", "PJOK", "Bahasa Inggris"):
             self.assertFalse(is_non_lesson(name), name)
+
+
+class TeachingAttendanceTests(unittest.TestCase):
+    def test_present_missed_leave_and_pending(self):
+        from types import SimpleNamespace as N
+        from app.routers.dashboard_synced import teaching_attendance
+        sch = lambda day, t, start, end, subj="Matematika": N(day_of_week=day, teacher_name=t, start_time=start, end_time=end, class_name="X-1", subject_name=subj)
+        schedules = [
+            sch("Senin", "Guru A", "07:30", "09:00"), sch("Senin", "Guru B", "09:00", "10:30"),
+            sch("Senin", "Guru C", "13:00", "14:30"), sch("Senin", None, "10:30", "12:00"),
+            sch("Senin", "Guru D", "07:00", "07:30", "Upacara"), sch("Senin", "Guru E", "07:30", "09:00"),
+        ]
+        monday = dt.date(2026, 12, 7)
+        sessions = [N(attendance_date=monday, teacher_name="guru a", class_name="X-1", subject_name="Matematika", start_time="07:30")]
+        leaves = {("guru e", monday): "Sakit"}
+        out = teaching_attendance(schedules, sessions, leaves, monday, monday, dt.datetime(2026, 12, 7, 11, 0))
+        k = out["kartu"]
+        self.assertEqual(k["guru_hadir_mengajar"], 1)          # A
+        self.assertEqual(k["guru_tidak_absen_mengajar"], 1)    # B (C belum lewat, D upacara, E sakit)
+        self.assertEqual(k["sakit"], 1)
+        self.assertEqual(k["guru_terjadwal"], 3)               # A, B, E (C belum lewat)
+        self.assertEqual(out["sesi_tanpa_guru_per_minggu"], 1)
+        self.assertEqual([g["nama"] for g in out["belum_absen_hari_ini"]], ["Guru B"])
+
+
+class FillAbsentTests(unittest.TestCase):
+    """Alpha = total siswa - (Hadir + Terlambat + Izin + Sakit); hari berjalan = Belum Absen Masuk."""
+
+    def test_missing_students_become_alpha_or_pending(self):
+        from collections import Counter
+        from app.routers.dashboard_synced import fill_absent_from_roster
+        d1, d2 = dt.date(2026, 12, 10), dt.date(2026, 12, 11)
+        roster = [("Ani", "X-1"), ("Budi", "X-1"), ("Cici", "X-1"), ("Dodi", "X-1")]
+        rows = [
+            ("Ani", "X-1", d1, "Hadir", "07:00", None), ("Budi", "X-1", d1, "Sakit", None, None),
+            ("Cici", "X-1", d1, "Alpha", None, None),
+            ("ani", "X-1", d2, "Terlambat", "07:40", None),
+        ]
+        out = fill_absent_from_roster(rows, roster, pending_day=d2)
+        day1 = Counter(r[3] for r in out if r[2] == d1)
+        day2 = Counter(r[3] for r in out if r[2] == d2)
+        self.assertEqual(day1, Counter({"Hadir": 1, "Sakit": 1, "Alpha": 2}))          # 4 - 2
+        self.assertEqual(day2, Counter({"Terlambat": 1, "Belum Absen Masuk": 3}))      # 4 - 1
+        self.assertEqual(len(out), 8)
+
+    def test_days_without_any_data_are_not_filled(self):
+        from app.routers.dashboard_synced import fill_absent_from_roster
+        self.assertEqual(fill_absent_from_roster([], [("Ani", "X-1")], None), [])
+
+    def test_duplicate_names_counted_separately(self):
+        from app.routers.dashboard_synced import fill_absent_from_roster
+        d = dt.date(2026, 12, 10)
+        out = fill_absent_from_roster([("Ani", "X-1", d, "Hadir", "07:00", None)], [("Ani", "X-1"), ("Ani", "X-1")], None)
+        self.assertEqual(sorted(r[3] for r in out), ["Alpha", "Hadir"])

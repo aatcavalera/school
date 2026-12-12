@@ -32,7 +32,7 @@ export default function AttendanceView({ data, kind, tv = false }: { data: any; 
             <p className="font-semibold">Cakupan presensi parsial</p>
             <p className="text-xs opacity-80">
               School ID mengembalikan {fmt(data.metadata.observed_students)} record untuk {fmt(data.metadata.total_students)} siswa
-              ({data.metadata.coverage_percent}% dari yang diharapkan) pada {periodLabel(data.periode)}. Persentase kehadiran dihitung dari record yang tersedia.
+              ({data.metadata.coverage_percent}% dari yang diharapkan) pada {periodLabel(data.periode)}. Siswa tanpa data dihitung Alpha, atau Belum Absen Masuk untuk hari ini sebelum jam tutup presensi.
             </p>
           </div>
         </Notice>
