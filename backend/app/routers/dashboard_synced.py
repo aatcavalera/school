@@ -133,6 +133,45 @@ def resolve_range(tanggal: dt.date | None, start: dt.date | None, end: dt.date |
     return start, end
 
 
+PRESENT_LABELS = ("Hadir", "Terlambat", "Izin", "Sakit")
+
+
+def fill_absent_from_roster(
+    rows: list[tuple], roster: list[tuple[str, str | None]], pending_day: dt.date | None,
+) -> list[tuple]:
+    """Lengkapi presensi dengan daftar siswa: per hari berdata, siswa yang tidak
+    Hadir/Terlambat/Izin/Sakit dihitung Alpha (= total siswa - yang hadir/izin/sakit),
+    atau "Belum Absen Masuk" untuk hari berjalan sebelum jam tutup presensi.
+
+    rows: (nama, kelas, tanggal, label, jam_masuk, jam_pulang). Hari tanpa satu
+    pun data (libur/akhir pekan) tidak diisi. Mengembalikan baris lengkap.
+    """
+    data_days = sorted({row[2] for row in rows})
+    # Nama + kelas bisa kembar (siswa berbeda bernama sama), jadi dihitung per jumlah.
+    slots: dict[tuple[str, str | None], list] = {}
+    for name, group in roster:
+        entry = slots.setdefault((_person_key(name), group), [name, 0])
+        entry[1] += 1
+    records: dict[tuple[str, str | None, dt.date], list[tuple]] = defaultdict(list)
+    for r in rows:
+        records[(_person_key(r[0]), r[1], r[2])].append(r)
+    for (key, group, _), recs in records.items():
+        entry = slots.setdefault((key, group), [recs[0][0], 0])
+        entry[1] = max(entry[1], len(recs))
+    filled = []
+    for (key, group), (name, count) in slots.items():
+        for day in data_days:
+            recs = records.get((key, group, day), [])
+            present = [r for r in recs if r[3] in PRESENT_LABELS]
+            filled.extend(present)
+            label = "Belum Absen Masuk" if day == pending_day else "Alpha"
+            others = [r for r in recs if r[3] not in PRESENT_LABELS]
+            for i in range(count - len(present)):
+                ref = others[i] if i < len(others) else None
+                filled.append((name, group, day, label, ref[4] if ref else None, ref[5] if ref else None))
+    return filled
+
+
 def summarize_attendance(rows: list[tuple], start: dt.date, end: dt.date, total_people: int) -> dict:
     """Ringkasan kehadiran yang dipakai dashboard siswa maupun guru.
 
@@ -243,6 +282,16 @@ async def build_synced_dashboard(
         (name, class_name, day, classify_status(status, clock_in, day, school_timezone, late_cutoff), clock_in, clock_out)
         for name, class_name, day, status, clock_in, clock_out in raw
     ]
+    # Daftar siswa = persis siswa yang dihitung di "total siswa" (filter sama).
+    roster = [
+        (name, class_name)
+        for name, class_name in (await db.execute(student_stmt.with_only_columns(SyncedStudent.name, SyncedStudent.class_name))).all()
+        if not (jenjang and jenjang != "Semua") or jenjang_from_class(class_name) == jenjang
+    ]
+    local_now = dt.datetime.now(dt.timezone.utc).astimezone(ZoneInfo(school_timezone))
+    pending_day = local_now.date() if local_now.time() < dt.time.fromisoformat(settings.attendance_sync_end_local) else None
+    source_records = sum(1 for row in rows if start <= row[2] <= end)
+    rows = fill_absent_from_roster(rows, roster, pending_day)
     summary = summarize_attendance(rows, start, end, total_siswa)
     in_range = summary.pop("_in_range")
 
@@ -268,7 +317,7 @@ async def build_synced_dashboard(
     kartu = summary["kartu"]
     attention = []
     if kartu["belum_absen_masuk"]:
-        attention.append(f"{kartu['belum_absen_masuk']} siswa belum memiliki data check-in; status ini belum dianggap Alpha.")
+        attention.append(f"{kartu['belum_absen_masuk']} siswa belum absen masuk hari ini (total siswa dikurangi yang hadir, izin, dan sakit). Setelah jam {settings.attendance_sync_end_local} dihitung Alpha.")
     if kartu["belum_absen_pulang"]:
         attention.append(f"{kartu['belum_absen_pulang']} record hadir tanpa data absen pulang.")
     if per_kelas and kartu["record_teramati"]:
@@ -277,7 +326,7 @@ async def build_synced_dashboard(
         attention.append("Batas jam terlambat belum diatur di Settings - status Terlambat belum bisa dihitung.")
 
     single_day = start == end
-    observed = kartu["record_teramati"]
+    observed = source_records
     expected = total_siswa * max(summary["periode"]["hari_berdata"], 1)
     return {
         **summary,
@@ -304,98 +353,175 @@ async def build_synced_dashboard(
     }
 
 
+def _person_key(name: str | None) -> str:
+    return " ".join((name or "").lower().split())
+
+
+def teaching_attendance(
+    schedules: list, sessions: list, leaves: dict, start: dt.date, end: dt.date, now: dt.datetime,
+) -> dict:
+    """Kehadiran mengajar guru per hari.
+
+    School ID hanya mencatat guru "Hadir" ketika guru mengisi Presensi Per Mapel
+    (presensi masuk-pulang tidak dipakai), jadi kehadiran guru dihitung dari
+    jadwal pelajaran vs absen kelas:
+      - sesi terjadwal guru = jadwal pelajaran (bukan kegiatan non-pelajaran) yang
+        memuat nama guru, pada hari yang sesuai, dan jamnya sudah lewat;
+      - sesi diabsen = absen kelas oleh guru tsb pada hari itu;
+      - hari guru = Hadir mengajar (ada absen kelas) / Izin / Sakit (dari School ID) /
+        Tidak absen mengajar (punya sesi terjadwal yang sudah lewat, tanpa absen kelas).
+
+    schedules: objek dengan day_of_week, start_time, end_time, class_name, subject_name, teacher_name
+    sessions:  objek dengan attendance_date, teacher_name, class_name, subject_name, start_time
+    leaves:    {(person_key, tanggal): "Izin" | "Sakit"}
+    """
+    names: dict[str, str] = {}
+    by_weekday: dict[int, list] = defaultdict(list)
+    unassigned_weekly = 0
+    for sch in schedules:
+        if is_non_lesson(sch.subject_name):
+            continue
+        weekday = schedule_weekday(sch.day_of_week)
+        if weekday is None:
+            continue
+        if not sch.teacher_name:
+            unassigned_weekly += 1
+            continue
+        key = _person_key(sch.teacher_name)
+        names.setdefault(key, sch.teacher_name)
+        by_weekday[weekday].append((key, sch))
+    taught: dict[tuple[str, dt.date], int] = Counter()
+    for ses in sessions:
+        if ses.teacher_name:
+            key = _person_key(ses.teacher_name)
+            names.setdefault(key, ses.teacher_name)
+            taught[(key, ses.attendance_date)] += 1
+
+    per_teacher: dict[str, Counter] = defaultdict(Counter)
+    daily: list[dict] = []
+    days: dict[tuple[str, dt.date], str] = {}
+    missed_today: dict[str, list] = defaultdict(list)
+    day = start
+    last_day = min(end, now.date())
+    while day <= last_day:
+        scheduled_today: dict[str, int] = Counter()
+        for key, sch in by_weekday.get(day.weekday(), []):
+            if day == now.date() and (sch.end_time or "23:59")[:5] > now.strftime("%H:%M"):
+                continue  # sesi hari ini yang belum selesai belum dinilai
+            scheduled_today[key] += 1
+            if day == now.date() and not taught.get((key, day)) and not leaves.get((key, day)):
+                missed_today[key].append({"jam": (sch.start_time or "")[:5], "kelas": sch.class_name, "mapel": sch.subject_name})
+        teachers_today = set(scheduled_today) | {k for (k, d) in taught if d == day} | {k for (k, d) in leaves if d == day}
+        present = 0
+        for key in teachers_today:
+            per_teacher[key]["sesi_terjadwal"] += scheduled_today.get(key, 0)
+            per_teacher[key]["sesi_diabsen"] += taught.get((key, day), 0)
+            if taught.get((key, day)):
+                label = "Hadir mengajar"
+                present += 1
+            elif leaves.get((key, day)):
+                label = leaves[(key, day)]
+            elif scheduled_today.get(key):
+                label = "Tidak absen mengajar"
+            else:
+                continue
+            days[(key, day)] = label
+            per_teacher[key][label] += 1
+        if scheduled_today or present:
+            daily.append({"tanggal": day.isoformat(), "guru_terjadwal": len(scheduled_today), "guru_hadir_mengajar": present})
+        day += dt.timedelta(days=1)
+
+    labels = Counter(days.values())
+    scheduled_total = sum(c["sesi_terjadwal"] for c in per_teacher.values())
+    taught_total = sum(min(c["sesi_diabsen"], c["sesi_terjadwal"]) if c["sesi_terjadwal"] else 0 for c in per_teacher.values())
+    per_guru = sorted([
+        {
+            "nama": names.get(key, key),
+            "sesi_terjadwal": c["sesi_terjadwal"],
+            "sesi_diabsen": c["sesi_diabsen"],
+            "persen": _pct(min(c["sesi_diabsen"], c["sesi_terjadwal"]), c["sesi_terjadwal"]) if c["sesi_terjadwal"] else None,
+            "hari_hadir": c["Hadir mengajar"], "hari_tidak_absen": c["Tidak absen mengajar"],
+            "izin": c["Izin"], "sakit": c["Sakit"],
+        }
+        for key, c in per_teacher.items()
+    ], key=lambda r: (r["persen"] if r["persen"] is not None else 101, r["nama"]))
+    return {
+        "kartu": {
+            "guru_terjadwal": len({k for k, c in per_teacher.items() if c["sesi_terjadwal"]}),
+            "guru_hadir_mengajar": len({k for (k, _), v in days.items() if v == "Hadir mengajar"}),
+            "guru_tidak_absen_mengajar": len({k for (k, _), v in days.items() if v == "Tidak absen mengajar"}),
+            "izin": labels["Izin"], "sakit": labels["Sakit"],
+            "sesi_terjadwal": scheduled_total, "sesi_diabsen": taught_total,
+            "tingkat_absen_mengajar": _pct(taught_total, scheduled_total) if scheduled_total else None,
+        },
+        "komposisi": [
+            {"status": label, "jumlah": labels[label], "persen": _pct(labels[label], sum(labels.values())), "color": color}
+            for label, color in (("Hadir mengajar", "#16a34a"), ("Tidak absen mengajar", "#dc2626"), ("Izin", "#eab308"), ("Sakit", "#0ea5e9"))
+            if labels[label]
+        ],
+        "per_guru": per_guru,
+        "trend": daily,
+        "belum_absen_hari_ini": [
+            {"nama": names.get(key, key), "sesi": sorted(items, key=lambda x: x["jam"])}
+            for key, items in sorted(missed_today.items(), key=lambda kv: names.get(kv[0], kv[0]))
+        ],
+        "sesi_tanpa_guru_per_minggu": unassigned_weekly,
+    }
+
+
 async def build_guru_dashboard(
     db: AsyncSession, school_id: str | None = None,
     start: dt.date | None = None, end: dt.date | None = None,
 ) -> dict:
-    """Dashboard guru dengan tampilan yang sama dengan dashboard siswa.
-
-    Sumber: presensi harian guru (SyncedTeacherAttendance). Status "Absen"
-    pada hari berjalan sebelum jam tutup sinkron dianggap "Belum Absen Masuk",
-    sama seperti siswa.
-    """
+    """Absensi guru = kehadiran mengajar (lihat teaching_attendance)."""
     school_id = school_id or await _first_active_school(db)
     school = await db.get(School, school_id)
     school_timezone = school.timezone if school else "Asia/Makassar"
-    late_cutoff = school.late_cutoff_time if school else None
-    local_now = dt.datetime.now(dt.timezone.utc).astimezone(ZoneInfo(school_timezone))
-    latest = (await db.execute(select(func.max(SyncedTeacherAttendance.attendance_date)).where(
-        SyncedTeacherAttendance.school_id == school_id, SyncedTeacherAttendance.attendance_date <= local_now.date(),
-    ))).scalar_one_or_none()
-    start, end = resolve_range(None, start, end, latest)
+    now = dt.datetime.now(dt.timezone.utc).astimezone(ZoneInfo(school_timezone)).replace(tzinfo=None)
+    if start is None and end is None:
+        end = now.date()
+        start = end - dt.timedelta(days=6)
+    start, end = resolve_range(None, start, end, now.date())
 
-    teachers = (await db.execute(select(SyncedTeacher).where(
-        SyncedTeacher.school_id == school_id, SyncedTeacher.is_deleted.is_(False)
+    schedules = (await db.execute(select(SyncedSchedule).where(
+        SyncedSchedule.school_id == school_id, SyncedSchedule.is_deleted.is_(False),
     ))).scalars().all()
-    active_teachers = [t for t in teachers if t.is_active]
-
-    cutoff = dt.time.fromisoformat(settings.attendance_sync_end_local)
-    trend_start = min(start, end - dt.timedelta(days=TREND_MIN_DAYS - 1))
-    raw = (await db.execute(select(
+    sessions = (await db.execute(select(SyncedClassAttendance).where(
+        SyncedClassAttendance.school_id == school_id, SyncedClassAttendance.is_deleted.is_(False),
+        SyncedClassAttendance.attendance_date.between(start, end),
+    ))).scalars().all()
+    leave_rows = (await db.execute(select(
         SyncedTeacherAttendance.teacher_name, SyncedTeacherAttendance.attendance_date, SyncedTeacherAttendance.status,
-        SyncedTeacherAttendance.clock_in_time, SyncedTeacherAttendance.clock_out_time,
     ).where(
         SyncedTeacherAttendance.school_id == school_id,
-        SyncedTeacherAttendance.attendance_date.between(trend_start, min(end, local_now.date())),
+        SyncedTeacherAttendance.attendance_date.between(start, end),
     ))).all()
-    rows = []
-    for name, day, status, clock_in, clock_out in raw:
-        if (status or "").strip().lower() == "absen" and not clock_in and day == local_now.date() and local_now.time() < cutoff:
-            status = "Belum Clock In"
-        rows.append((name, None, day, classify_status(status, clock_in, day, school_timezone, late_cutoff), clock_in, clock_out))
-    summary = summarize_attendance(rows, start, end, len(active_teachers))
-    in_range = summary.pop("_in_range")
+    leaves = {}
+    for name, day, status in leave_rows:
+        label = (status or "").strip().capitalize()
+        if label in ("Izin", "Sakit"):
+            leaves[(_person_key(name), day)] = label
+    active_teachers = (await db.execute(select(func.count()).select_from(SyncedTeacher).where(
+        SyncedTeacher.school_id == school_id, SyncedTeacher.is_deleted.is_(False), SyncedTeacher.is_active.is_(True),
+    ))).scalar_one()
 
-    per_teacher: dict[str, Counter] = defaultdict(Counter)
-    for name, _, _, label, _, _ in in_range:
-        per_teacher[name][label] += 1
-    per_guru = sorted(
-        [{"nama": name, "persentase": _pct(c["Hadir"] + c["Terlambat"], sum(c.values())), "hadir": c["Hadir"] + c["Terlambat"], "hari": sum(c.values())} for name, c in per_teacher.items()],
-        key=lambda item: (item["persentase"], item["nama"]),
-    )
-
-    gender_counts = Counter(
-        {"1": "Laki-laki", "2": "Perempuan", "L": "Laki-laki", "P": "Perempuan"}.get((t.gender or "").upper(), "Belum terisi")
-        for t in active_teachers
-    )
-    gender_colors = {"Laki-laki": "#3b82f6", "Perempuan": "#ec4899", "Belum terisi": "#94a3b8"}
-    komposisi_gender = [
-        {"status": label, "jumlah": gender_counts[label], "persen": _pct(gender_counts[label], len(active_teachers)), "color": color}
-        for label, color in gender_colors.items() if gender_counts[label]
-    ]
-
-    kartu = summary["kartu"]
+    result = teaching_attendance(schedules, sessions, leaves, start, end, now)
+    k = result["kartu"]
     attention = []
-    if not in_range:
-        attention.append("Belum ada data presensi guru dari School ID untuk periode ini.")
-    elif kartu["hadir"] + kartu["terlambat"] == 0:
-        attention.append("Belum ada guru yang melakukan presensi masuk di aplikasi School ID pada periode ini - semua tercatat Alpha.")
-    if kartu["belum_absen_masuk"]:
-        attention.append(f"{kartu['belum_absen_masuk']} guru belum melakukan presensi masuk hari ini.")
-    if kartu["belum_absen_pulang"]:
-        attention.append(f"{kartu['belum_absen_pulang']} record guru hadir tanpa presensi pulang.")
-    if kartu["alpha"]:
-        attention.append(f"{kartu['alpha']} record guru Alpha (tanpa presensi & tanpa izin) pada periode ini.")
-    if not late_cutoff:
-        attention.append("Batas jam terlambat belum diatur di Settings - status Terlambat belum bisa dihitung.")
-
+    if not any(not is_non_lesson(s.subject_name) for s in schedules):
+        attention.append("Jadwal pelajaran tahun ajaran aktif belum diisi di School ID - guru yang seharusnya mengajar belum bisa dihitung.")
+    if result["sesi_tanpa_guru_per_minggu"]:
+        attention.append(f"{result['sesi_tanpa_guru_per_minggu']} sesi per minggu di jadwal belum diisi nama gurunya di School ID, sehingga tidak dihitung.")
+    if k["sesi_terjadwal"] and not k["sesi_diabsen"]:
+        attention.append("Belum ada guru yang mengisi Presensi Per Mapel pada periode ini.")
+    elif k["guru_tidak_absen_mengajar"]:
+        attention.append(f"{k['guru_tidak_absen_mengajar']} guru punya jadwal tetapi tidak mengisi Presensi Per Mapel di sebagian hari.")
     return {
-        **summary,
-        "kartu": {**kartu, "total_guru": len(active_teachers), "guru_nonaktif": len(teachers) - len(active_teachers)},
-        "ringkasan": {
-            "jam_masuk_sekolah": (school.school_start_time if school else None) or "-",
-            "batas_terlambat": late_cutoff or "-",
-            "tingkat_kehadiran": summary["tingkat_kehadiran"]["persen"],
-            "guru_masih_di_sekolah": kartu["belum_absen_pulang"] if start == end else None,
-            "total_guru_hadir": kartu["hadir"] + kartu["terlambat"],
-            "wali_kelas_terpetakan": sum(1 for t in active_teachers if t.homeroom_class_source_id),
-        },
-        "per_guru": per_guru,
-        "komposisi_gender": komposisi_gender,
-        "guru_belum_absen_masuk": summary["belum_absen_masuk"],
-        "guru_belum_absen_pulang": summary["belum_absen_pulang"],
+        "periode": {"start": start.isoformat(), "end": end.isoformat()},
+        **result,
+        "kartu": {**k, "total_guru": active_teachers},
         "perlu_perhatian": attention,
-        "metadata": {**summary["metadata"], "source": "School ID - presensi guru"},
+        "metadata": {"source": "School ID - jadwal pelajaran & presensi per mapel"},
     }
 
 
@@ -403,6 +529,14 @@ _DAY_NAMES = {
     "senin": 0, "selasa": 1, "rabu": 2, "kamis": 3, "jumat": 4, "jum'at": 4, "sabtu": 5, "minggu": 6, "ahad": 6,
     "monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3, "friday": 4, "saturday": 5, "sunday": 6,
 }
+
+
+NON_LESSON_KEYWORDS = ("upacara", "sholat", "shalat", "salat", "senam", "istirahat", "kokurikuler", "apel", "doa pagi", "literasi pagi")
+
+
+def is_non_lesson(subject: str | None) -> bool:
+    name = (subject or "").strip().lower()
+    return not name or any(keyword in name for keyword in NON_LESSON_KEYWORDS)
 
 
 def schedule_weekday(value: str | None) -> int | None:
@@ -483,6 +617,9 @@ async def build_guru_siswa_dashboard(
         SyncedSchedule.school_id == school_id, SyncedSchedule.is_deleted.is_(False),
     ), SyncedSchedule))).scalars().all()
 
+    # Kegiatan non-pelajaran di jadwal (upacara, ibadah, senam, kokurikuler, istirahat)
+    # tidak pernah punya absensi mapel - jangan dihitung sebagai "guru tidak mengajar".
+    schedules = [sch for sch in schedules if not is_non_lesson(sch.subject_name)]
     held = {(s.attendance_date, s.class_name, s.subject_name) for s in sessions}
     schedules_by_day: dict[int, list] = defaultdict(list)
     for sch in schedules:

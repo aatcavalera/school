@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import AttendanceView from "@/components/dashboard/AttendanceView";
 import MapelView from "@/components/dashboard/MapelView";
+import TeacherView from "@/components/dashboard/TeacherView";
 import { Field, Notice, daysAgo, periodLabel, today } from "@/components/dashboard/ui";
 import { apiFetch } from "@/lib/api";
 
@@ -145,15 +146,7 @@ export function GuruDashboard({ schoolId }: { schoolId: string }) {
         </div>
       </div>
       <Status loading={loading} data={data} errorMsg={errorMsg} />
-      {data && (
-        <>
-          <Notice tone="blue">
-            <span className="mt-0.5">i</span>
-            <p>Presensi masuk-pulang guru dari aplikasi School ID ({periodLabel(data.periode)}). Guru yang tidak melakukan presensi dan tidak mengajukan izin tercatat sebagai Alpha.</p>
-          </Notice>
-          <AttendanceView data={data} kind="guru" />
-        </>
-      )}
+      {data && <TeacherView data={data} />}
     </>
   );
 }

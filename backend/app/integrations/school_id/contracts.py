@@ -15,20 +15,18 @@ class DataContract:
 CONTRACTS: dict[str, DataContract] = {
     "schedules": DataContract(
         name="schedules",
-        # /ajax/get/schedules - scoped per class, needs `class` (uuid) and
-        # `tahun_ajaran` (numeric school year source_id, NOT the uuid) as query
-        # params or the school_year_status comes back false/null. Confirmed
-        # working: {"data": [...], "school_year_status": {"id": <int>, "is_data_complete": true}}.
-        # `data` has been empty for every school/class checked so far (nobody has
-        # entered a jadwal yet) - field names below are a best-effort allowlist,
-        # not yet verified against a real row. Revisit sanitize_row's unexpected_fields
-        # report on the first real sync run and widen this if needed.
+        # /ajax/get/schedules?class=<id angka kelas>&tahun_ajaran=<id angka tahun ajaran>&semester=<1|2>
+        # (sama dengan halaman Pelajaran > Jadwal Pelajaran). `class` adalah `id` integer
+        # dari data kelas, BUKAN uuid - dengan uuid School ID selalu mengembalikan data kosong.
+        # Baris tidak punya uuid; `day` 1 = Senin ... 7 = Minggu; nama mapel ada di
+        # `school_subjects` (string), guru opsional (`teacher_id`, sering null).
         endpoint="/ajax/get/schedules",
         fields=frozenset(
             {
-                "uuid", "day", "day_of_week", "session", "session_number",
-                "start_time", "end_time", "class", "class_uuid", "subject",
-                "subject_uuid", "teacher", "teacher_uuid", "teacher_name",
+                "id", "class_student_id", "day", "semester", "type",
+                "start_time", "end_time", "minute_start", "minute_end",
+                "school_subjects", "school_subjects_id", "teacher_id", "teacher",
+                "tahun_ajaran_id",
                 "created_at", "updated_at",
             }
         ),
@@ -69,7 +67,7 @@ CONTRACTS: dict[str, DataContract] = {
         endpoint="/administration/classes/data",
         fields=frozenset(
             {
-                "uuid", "name", "level", "is_active", "homeroom_teacher_id",
+                "uuid", "id", "name", "level", "is_active", "homeroom_teacher_id",
                 "homeroom_teacher", "students_count", "schedules_count",
                 "created_at", "updated_at",
             }

@@ -3,6 +3,7 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import AttendanceView from "@/components/dashboard/AttendanceView";
+import TeacherView from "@/components/dashboard/TeacherView";
 import MapelView from "@/components/dashboard/MapelView";
 import { periodLabel, today } from "@/components/dashboard/ui";
 import { apiFetch } from "@/lib/api";
@@ -11,7 +12,7 @@ import { KraniumMark } from "@/components/brand/Kranium";
 type View = "siswa" | "guru" | "mapel";
 const VIEW_TITLE: Record<View, string> = {
   siswa: "Dashboard Monitoring Absensi Siswa",
-  guru: "Dashboard Monitoring Absensi Guru",
+  guru: "Monitoring Kehadiran Mengajar Guru",
   mapel: "Monitoring Mapel",
 };
 type School = { id: string; name: string };
@@ -56,7 +57,7 @@ function TvScreen() {
     const sid = encodeURIComponent(schoolId);
     const urls: Record<View, string> = {
       siswa: `/api/dashboard?school_id=${sid}`,
-      guru: `/api/dashboard/guru?school_id=${sid}`,
+      guru: `/api/dashboard/guru?school_id=${sid}&start=${today()}&end=${today()}`,
       mapel: `/api/dashboard/guru-siswa?school_id=${sid}&start=${today()}&end=${today()}`,
     };
     const results = await Promise.allSettled(views.map((v) => apiFetch(urls[v])));
@@ -155,6 +156,8 @@ function TvScreen() {
           <div className="py-32 text-center text-lg text-slate-400">{schoolId ? "Memuat data…" : "Tidak ada sekolah yang dapat ditampilkan untuk akun ini."}</div>
         ) : view === "mapel" ? (
           <MapelView data={current} tv />
+        ) : view === "guru" ? (
+          <TeacherView data={current} tv />
         ) : (
           <AttendanceView data={current} kind={view} tv />
         )}

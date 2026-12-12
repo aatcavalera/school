@@ -130,3 +130,104 @@ class SchoolRegistrationTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             SchoolCreate(username="", password="x")
         self.assertEqual(SchoolCreate(username="u", password="p").base_url, DEFAULT_SCHOOL_ID_URL)
+
+
+class ScheduleSourceFormatTests(unittest.TestCase):
+    """Format asli /ajax/get/schedules: tanpa uuid, day angka, mapel di `school_subjects`."""
+
+    ROW = {
+        "id": 98765, "class_student_id": 54401, "day": 1, "semester": 1, "type": 1,
+        "start_time": "07:15:00", "end_time": "08:00:00", "school_subjects": "Upacara",
+        "school_subjects_id": 11, "teacher_id": 501, "teacher": None, "updated_at": "2026-07-10 08:00:00",
+    }
+
+    def test_normalize_real_row(self):
+        from app.integrations.school_id.contracts import CONTRACTS, sanitize_row
+        row = sanitize_row(CONTRACTS["schedules"], self.ROW | {"secret_field": "x"})
+        self.assertNotIn("secret_field", row)
+        out = SyncService()._normalize_schedule("s1", "y1", "class-uuid", "X-1", row, {"501": "Guru A"})
+        self.assertEqual(out["source_uuid"], "schedule:98765")
+        self.assertEqual(out["day_of_week"], "Senin")
+        self.assertEqual(schedule_weekday(out["day_of_week"]), 0)
+        self.assertEqual((out["start_time"], out["end_time"]), ("07:15", "08:00"))
+        self.assertEqual(out["subject_name"], "Upacara")
+        self.assertEqual(out["teacher_name"], "Guru A")
+
+    def test_teacher_optional(self):
+        out = SyncService()._normalize_schedule("s1", "y1", "c", "X-1", self.ROW | {"teacher_id": None}, {})
+        self.assertIsNone(out["teacher_name"])
+
+    def test_current_semester(self):
+        from types import SimpleNamespace
+        from app.sync_service import current_semester
+        year = SimpleNamespace(even_start=dt.date(2027, 1, 4))
+        self.assertEqual(current_semester(year, dt.date(2026, 12, 12)), "1")
+        self.assertEqual(current_semester(year, dt.date(2027, 2, 1)), "2")
+        self.assertEqual(current_semester(SimpleNamespace(even_start=None), dt.date(2027, 2, 1)), "1")
+
+    def test_class_contract_keeps_numeric_id(self):
+        from app.integrations.school_id.contracts import CONTRACTS
+        self.assertIn("id", CONTRACTS["classes"].fields)
+
+
+class NonLessonTests(unittest.TestCase):
+    def test_activities_are_not_lessons(self):
+        from app.routers.dashboard_synced import is_non_lesson
+        for name in ("Upacara", "Sholat Dhuha", "Senam", "Kokurikuler", None):
+            self.assertTrue(is_non_lesson(name), name)
+        for name in ("Matematika", "Pendidikan Agama dan Budi Pekerti", "PJOK", "Bahasa Inggris"):
+            self.assertFalse(is_non_lesson(name), name)
+
+
+class TeachingAttendanceTests(unittest.TestCase):
+    def test_present_missed_leave_and_pending(self):
+        from types import SimpleNamespace as N
+        from app.routers.dashboard_synced import teaching_attendance
+        sch = lambda day, t, start, end, subj="Matematika": N(day_of_week=day, teacher_name=t, start_time=start, end_time=end, class_name="X-1", subject_name=subj)
+        schedules = [
+            sch("Senin", "Guru A", "07:30", "09:00"), sch("Senin", "Guru B", "09:00", "10:30"),
+            sch("Senin", "Guru C", "13:00", "14:30"), sch("Senin", None, "10:30", "12:00"),
+            sch("Senin", "Guru D", "07:00", "07:30", "Upacara"), sch("Senin", "Guru E", "07:30", "09:00"),
+        ]
+        monday = dt.date(2026, 12, 7)
+        sessions = [N(attendance_date=monday, teacher_name="guru a", class_name="X-1", subject_name="Matematika", start_time="07:30")]
+        leaves = {("guru e", monday): "Sakit"}
+        out = teaching_attendance(schedules, sessions, leaves, monday, monday, dt.datetime(2026, 12, 7, 11, 0))
+        k = out["kartu"]
+        self.assertEqual(k["guru_hadir_mengajar"], 1)          # A
+        self.assertEqual(k["guru_tidak_absen_mengajar"], 1)    # B (C belum lewat, D upacara, E sakit)
+        self.assertEqual(k["sakit"], 1)
+        self.assertEqual(k["guru_terjadwal"], 3)               # A, B, E (C belum lewat)
+        self.assertEqual(out["sesi_tanpa_guru_per_minggu"], 1)
+        self.assertEqual([g["nama"] for g in out["belum_absen_hari_ini"]], ["Guru B"])
+
+
+class FillAbsentTests(unittest.TestCase):
+    """Alpha = total siswa - (Hadir + Terlambat + Izin + Sakit); hari berjalan = Belum Absen Masuk."""
+
+    def test_missing_students_become_alpha_or_pending(self):
+        from collections import Counter
+        from app.routers.dashboard_synced import fill_absent_from_roster
+        d1, d2 = dt.date(2026, 12, 10), dt.date(2026, 12, 11)
+        roster = [("Ani", "X-1"), ("Budi", "X-1"), ("Cici", "X-1"), ("Dodi", "X-1")]
+        rows = [
+            ("Ani", "X-1", d1, "Hadir", "07:00", None), ("Budi", "X-1", d1, "Sakit", None, None),
+            ("Cici", "X-1", d1, "Alpha", None, None),
+            ("ani", "X-1", d2, "Terlambat", "07:40", None),
+        ]
+        out = fill_absent_from_roster(rows, roster, pending_day=d2)
+        day1 = Counter(r[3] for r in out if r[2] == d1)
+        day2 = Counter(r[3] for r in out if r[2] == d2)
+        self.assertEqual(day1, Counter({"Hadir": 1, "Sakit": 1, "Alpha": 2}))          # 4 - 2
+        self.assertEqual(day2, Counter({"Terlambat": 1, "Belum Absen Masuk": 3}))      # 4 - 1
+        self.assertEqual(len(out), 8)
+
+    def test_days_without_any_data_are_not_filled(self):
+        from app.routers.dashboard_synced import fill_absent_from_roster
+        self.assertEqual(fill_absent_from_roster([], [("Ani", "X-1")], None), [])
+
+    def test_duplicate_names_counted_separately(self):
+        from app.routers.dashboard_synced import fill_absent_from_roster
+        d = dt.date(2026, 12, 10)
+        out = fill_absent_from_roster([("Ani", "X-1", d, "Hadir", "07:00", None)], [("Ani", "X-1"), ("Ani", "X-1")], None)
+        self.assertEqual(sorted(r[3] for r in out), ["Alpha", "Hadir"])

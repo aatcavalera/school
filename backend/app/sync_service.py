@@ -3,7 +3,7 @@ import hashlib
 import json
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import select, update
+from sqlalchemy import select, true, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.credential_cipher import CredentialCipher
@@ -121,6 +121,16 @@ def normalize(domain: str, row: dict, school_id: str, school_year_uuid: str | No
     if domain == "subjects":
         return common | {"name": row.get("name") or "-"}
     raise ValueError(f"Domain belum didukung: {domain}")
+
+
+DAY_NAMES_ID = {1: "Senin", 2: "Selasa", 3: "Rabu", 4: "Kamis", 5: "Jumat", 6: "Sabtu", 7: "Minggu"}
+
+
+def current_semester(year, today: date | None = None) -> str:
+    """Semester berjalan: 2 (Genap) setelah tanggal mulai genap, selain itu 1 (Ganjil)."""
+    today = today or datetime.now(timezone.utc).date()
+    even_start = getattr(year, "even_start", None)
+    return "2" if even_start and today >= even_start else "1"
 
 
 class SyncService:
@@ -416,43 +426,81 @@ class SyncService:
         return counts
 
     async def _sync_schedules(self, client, school_id: str, scope: dict) -> dict:
-        """Jadwal pelajaran, per kelas (endpoint School ID discovered to be
-        per-class, not a flat paginated list - see client.fetch_schedules)."""
+        """Jadwal pelajaran semester berjalan, per kelas. Endpoint School ID butuh
+        `id` angka kelas (bukan uuid), jadi peta uuid -> id dibaca dulu dari daftar kelas."""
         year = await self._year(school_id, scope.get("school_year_uuid"))
+        semester = str(scope.get("semester") or current_semester(year))
         async with SessionLocal() as db:
             classes = (await db.execute(select(SyncedClass.source_uuid, SyncedClass.name).where(
                 SyncedClass.school_id == school_id, SyncedClass.is_deleted.is_(False)
             ))).all()
+        class_ids, teacher_names = await asyncio.to_thread(
+            lambda: (self._class_ids_by_uuid(client), self._teacher_names_by_id(client))
+        )
         totals = {"seen": 0, "inserted": 0, "updated": 0, "unchanged": 0}
+        seen: set[str] = set()
         incomplete_years = 0
         for class_uuid, class_name in classes:
+            class_id = class_ids.get(class_uuid)
+            if not class_id:
+                continue
             rows, is_complete = await asyncio.to_thread(
-                client.fetch_schedules, class_uuid=class_uuid, school_year_id=year.source_id
+                client.fetch_schedules, class_id=class_id, school_year_id=year.source_id, semesters=(semester,)
             )
             if not is_complete:
                 incomplete_years += 1
-            normalized = [self._normalize_schedule(school_id, year.source_uuid, class_uuid, class_name, row) for row in rows]
+            normalized = [
+                self._normalize_schedule(school_id, year.source_uuid, class_uuid, class_name, row, teacher_names)
+                for row in rows
+            ]
+            seen.update(row["source_uuid"] for row in normalized)
             counts = await self._upsert_schedules(school_id, normalized)
             for key in totals:
                 totals[key] += counts[key]
             await asyncio.sleep(0.05)
         if incomplete_years == len(classes) and classes:
             raise ValueError("Tahun ajaran belum lengkap menurut School ID (school_year_status.is_data_complete=false) untuk semua kelas")
+        # Jadwal yang dihapus di School ID / milik semester lain tidak lagi dihitung.
+        async with SessionLocal() as db:
+            await db.execute(update(SyncedSchedule).where(
+                SyncedSchedule.school_id == school_id, SyncedSchedule.is_deleted.is_(False),
+                SyncedSchedule.source_uuid.not_in(seen) if seen else true(),
+            ).values(is_deleted=True))
+            await db.commit()
         await self._checkpoint(school_id, "schedules", year.source_uuid, totals)
         return totals
 
-    def _normalize_schedule(self, school_id: str, year_uuid: str, class_uuid: str, class_name: str, row: dict) -> dict:
-        approved = dict(row)
+    @staticmethod
+    def _class_ids_by_uuid(client) -> dict[str, str]:
+        ids: dict[str, str] = {}
+        for page in client.iter_pages("classes", page_size=200):
+            for row in page.rows:
+                if row.get("uuid") and row.get("id") is not None:
+                    ids[str(row["uuid"])] = str(row["id"])
+        return ids
+
+    def _normalize_schedule(self, school_id: str, year_uuid: str, class_uuid: str, class_name: str, row: dict, teacher_names: dict[str, str] | None = None) -> dict:
+        teacher = row.get("teacher")
+        if isinstance(teacher, dict):
+            teacher = teacher.get("name")
+        if not teacher and row.get("teacher_id") is not None:
+            teacher = (teacher_names or {}).get(str(row["teacher_id"]))
+        subject = row.get("school_subjects")
+        if isinstance(subject, dict):
+            subject = subject.get("name")
+        approved = {k: v for k, v in row.items() if k != "teacher"} | {"teacher_name": teacher, "subject_name": subject}
+        day = row.get("day")
         return {
-            "school_id": school_id, "source_uuid": str(row.get("uuid") or f"{class_uuid}:{row.get('day') or row.get('day_of_week')}:{row.get('session') or row.get('session_number')}"),
+            "school_id": school_id,
+            "source_uuid": f"schedule:{row['id']}" if row.get("id") is not None else f"{class_uuid}:{day}:{row.get('start_time')}",
             "school_year_uuid": year_uuid,
-            "day_of_week": str(row.get("day") or row.get("day_of_week") or "") or None,
-            "session_label": str(row.get("session") or row.get("session_number") or "") or None,
-            "start_time": str(row.get("start_time"))[:8] if row.get("start_time") else None,
-            "end_time": str(row.get("end_time"))[:8] if row.get("end_time") else None,
+            "day_of_week": DAY_NAMES_ID.get(int(day)) if str(day or "").isdigit() else (str(day) if day else None),
+            "session_label": None,
+            "start_time": str(row.get("start_time"))[:5] if row.get("start_time") else None,
+            "end_time": str(row.get("end_time"))[:5] if row.get("end_time") else None,
             "class_source_uuid": class_uuid, "class_name": class_name,
-            "subject_name": str(row.get("subject") or "") or None,
-            "teacher_name": str(row.get("teacher_name") or row.get("teacher") or "") or None,
+            "subject_name": str(subject).strip() if subject else None,
+            "teacher_name": str(teacher).strip() if teacher else None,
             "source_updated_at": parse_datetime(row.get("updated_at")),
             "fingerprint": fingerprint(approved), "is_deleted": False,
             "last_synced_at": datetime.now(timezone.utc),
@@ -464,14 +512,14 @@ class SyncService:
             return counts
         uuids = [row["source_uuid"] for row in rows]
         async with SessionLocal() as db:
-            existing = dict((await db.execute(select(
-                SyncedSchedule.source_uuid, SyncedSchedule.fingerprint
-            ).where(SyncedSchedule.school_id == school_id, SyncedSchedule.source_uuid.in_(uuids)))).all())
+            existing = {uuid: (fp, deleted) for uuid, fp, deleted in (await db.execute(select(
+                SyncedSchedule.source_uuid, SyncedSchedule.fingerprint, SyncedSchedule.is_deleted
+            ).where(SyncedSchedule.school_id == school_id, SyncedSchedule.source_uuid.in_(uuids)))).all()}
             changed = []
             for row in rows:
                 old = existing.get(row["source_uuid"])
                 if old is None: counts["inserted"] += 1; changed.append(row)
-                elif old != row["fingerprint"]: counts["updated"] += 1; changed.append(row)
+                elif old[0] != row["fingerprint"] or old[1]: counts["updated"] += 1; changed.append(row)
                 else: counts["unchanged"] += 1
             if changed:
                 stmt = pg_insert(SyncedSchedule).values(changed)
