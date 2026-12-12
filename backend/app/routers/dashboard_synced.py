@@ -405,6 +405,14 @@ _DAY_NAMES = {
 }
 
 
+NON_LESSON_KEYWORDS = ("upacara", "sholat", "shalat", "salat", "senam", "istirahat", "kokurikuler", "apel", "doa pagi", "literasi pagi")
+
+
+def is_non_lesson(subject: str | None) -> bool:
+    name = (subject or "").strip().lower()
+    return not name or any(keyword in name for keyword in NON_LESSON_KEYWORDS)
+
+
 def schedule_weekday(value: str | None) -> int | None:
     """Hari jadwal -> weekday Python (Senin = 0). Format sumber belum pernah
     terlihat (jadwal masih kosong di semua sekolah), jadi nama hari
@@ -483,6 +491,9 @@ async def build_guru_siswa_dashboard(
         SyncedSchedule.school_id == school_id, SyncedSchedule.is_deleted.is_(False),
     ), SyncedSchedule))).scalars().all()
 
+    # Kegiatan non-pelajaran di jadwal (upacara, ibadah, senam, kokurikuler, istirahat)
+    # tidak pernah punya absensi mapel - jangan dihitung sebagai "guru tidak mengajar".
+    schedules = [sch for sch in schedules if not is_non_lesson(sch.subject_name)]
     held = {(s.attendance_date, s.class_name, s.subject_name) for s in sessions}
     schedules_by_day: dict[int, list] = defaultdict(list)
     for sch in schedules:

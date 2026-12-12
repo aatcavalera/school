@@ -316,8 +316,8 @@ class SchoolIdClient:
         }
         return [{key: row[key] for key in allowed if key in row} for row in payload if isinstance(row, dict)]
 
-    def fetch_schedules(self, *, class_uuid: str, school_year_id: str) -> tuple[list[dict], bool]:
-        """Jadwal pelajaran untuk satu kelas. Returns (rows, is_data_complete).
+    def fetch_schedules(self, *, class_id: str, school_year_id: str, semesters: tuple[str, ...] = ("1", "2")) -> tuple[list[dict], bool]:
+        """Jadwal pelajaran untuk satu kelas (`class_id` = id angka kelas). Returns (rows, is_data_complete).
 
         is_data_complete=False berarti School ID belum menganggap tahun ajaran
         siap untuk penjadwalan (lihat contracts.py) - baris tetap dikembalikan
@@ -327,10 +327,10 @@ class SchoolIdClient:
         rows: dict[str, dict] = {}
         complete = False
         # Halaman Jadwal School ID selalu mengirim `semester` (1 = Ganjil, 2 = Genap).
-        for semester in ("1", "2"):
+        for semester in semesters:
             response = self._request(
                 "GET", contract.endpoint,
-                params={"class": class_uuid, "tahun_ajaran": school_year_id, "semester": semester},
+                params={"class": class_id, "tahun_ajaran": school_year_id, "semester": semester},
                 headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
             )
             response.raise_for_status()
@@ -341,6 +341,6 @@ class SchoolIdClient:
             for raw in payload["data"]:
                 if isinstance(raw, dict):
                     row = sanitize_row(contract, raw)
-                    key = str(row.get("uuid") or f"{semester}:{len(rows)}")
+                    key = str(row.get("id") or row.get("uuid") or f"{semester}:{len(rows)}")
                     rows[key] = row
         return list(rows.values()), complete

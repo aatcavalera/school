@@ -130,3 +130,50 @@ class SchoolRegistrationTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             SchoolCreate(username="", password="x")
         self.assertEqual(SchoolCreate(username="u", password="p").base_url, DEFAULT_SCHOOL_ID_URL)
+
+
+class ScheduleSourceFormatTests(unittest.TestCase):
+    """Format asli /ajax/get/schedules: tanpa uuid, day angka, mapel di `school_subjects`."""
+
+    ROW = {
+        "id": 98765, "class_student_id": 54401, "day": 1, "semester": 1, "type": 1,
+        "start_time": "07:15:00", "end_time": "08:00:00", "school_subjects": "Upacara",
+        "school_subjects_id": 11, "teacher_id": 501, "teacher": None, "updated_at": "2026-07-10 08:00:00",
+    }
+
+    def test_normalize_real_row(self):
+        from app.integrations.school_id.contracts import CONTRACTS, sanitize_row
+        row = sanitize_row(CONTRACTS["schedules"], self.ROW | {"secret_field": "x"})
+        self.assertNotIn("secret_field", row)
+        out = SyncService()._normalize_schedule("s1", "y1", "class-uuid", "X-1", row, {"501": "Guru A"})
+        self.assertEqual(out["source_uuid"], "schedule:98765")
+        self.assertEqual(out["day_of_week"], "Senin")
+        self.assertEqual(schedule_weekday(out["day_of_week"]), 0)
+        self.assertEqual((out["start_time"], out["end_time"]), ("07:15", "08:00"))
+        self.assertEqual(out["subject_name"], "Upacara")
+        self.assertEqual(out["teacher_name"], "Guru A")
+
+    def test_teacher_optional(self):
+        out = SyncService()._normalize_schedule("s1", "y1", "c", "X-1", self.ROW | {"teacher_id": None}, {})
+        self.assertIsNone(out["teacher_name"])
+
+    def test_current_semester(self):
+        from types import SimpleNamespace
+        from app.sync_service import current_semester
+        year = SimpleNamespace(even_start=dt.date(2027, 1, 4))
+        self.assertEqual(current_semester(year, dt.date(2026, 12, 12)), "1")
+        self.assertEqual(current_semester(year, dt.date(2027, 2, 1)), "2")
+        self.assertEqual(current_semester(SimpleNamespace(even_start=None), dt.date(2027, 2, 1)), "1")
+
+    def test_class_contract_keeps_numeric_id(self):
+        from app.integrations.school_id.contracts import CONTRACTS
+        self.assertIn("id", CONTRACTS["classes"].fields)
+
+
+class NonLessonTests(unittest.TestCase):
+    def test_activities_are_not_lessons(self):
+        from app.routers.dashboard_synced import is_non_lesson
+        for name in ("Upacara", "Sholat Dhuha", "Senam", "Kokurikuler", None):
+            self.assertTrue(is_non_lesson(name), name)
+        for name in ("Matematika", "Pendidikan Agama dan Budi Pekerti", "PJOK", "Bahasa Inggris"):
+            self.assertFalse(is_non_lesson(name), name)
