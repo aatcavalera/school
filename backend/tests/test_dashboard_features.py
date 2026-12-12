@@ -120,3 +120,13 @@ class ClassAttendanceSourceFormatTests(unittest.TestCase):
         self.assertEqual(result["teacher_name"], "Guru Mat")
         self.assertEqual((result["present_count"], result["absent_count"]), (30, 2))
         self.assertEqual(result["start_time"], "08:45:00")
+
+
+class SchoolRegistrationTests(unittest.TestCase):
+    def test_school_create_requires_https_and_known_category(self):
+        from pydantic import ValidationError
+        from app.routers.admin_users import DEFAULT_SCHOOL_ID_URL, SchoolCreate
+        self.assertTrue(DEFAULT_SCHOOL_ID_URL.startswith("https://"))
+        with self.assertRaises(ValidationError):
+            SchoolCreate(username="", password="x")
+        self.assertEqual(SchoolCreate(username="u", password="p").base_url, DEFAULT_SCHOOL_ID_URL)

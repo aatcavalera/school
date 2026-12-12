@@ -6,7 +6,10 @@ import { apiFetch, loadMe, type Me } from "@/lib/api";
 
 type SchoolGrant = { school_id: string; role: string };
 type UserRow = { id: number; username: string; role: string; schools: SchoolGrant[]; diknas_categories: string[]; is_self: boolean };
-type SchoolRow = { id: string; code: string; name: string; category: string | null; is_active: boolean };
+type SchoolRow = {
+  id: string; code: string; name: string; category: string | null; is_active: boolean; last_sync_at: string | null;
+  connection?: { enabled: boolean; last_error: string | null; last_verified_at: string | null; username: string | null } | null;
+};
 
 const SCHOOL_ROLES = [
   { value: "school_admin", label: "Admin Sekolah", hint: "Lihat dashboard, sinkron manual, koreksi data, atur jam sekolah, kelola user viewer & operator sekolahnya" },
@@ -100,10 +103,6 @@ export default function AdminUsersPage() {
       act(() => apiFetch(`/api/admin/users/${userId}/diknas-scope`, { method: "PUT", body: JSON.stringify({ categories }) }), "Scope Diknas diperbarui."),
   };
 
-  async function setSchoolCategory(schoolId: string, category: string) {
-    await act(() => apiFetch(`/api/admin/users/schools/${schoolId}/category`, { method: "PUT", body: JSON.stringify({ category }) }), "Kategori sekolah diperbarui.");
-  }
-
   const roleHint = ALL_ROLES.find((r) => r.value === newRole)?.hint;
 
   return (
@@ -159,26 +158,7 @@ export default function AdminUsersPage() {
           </form>
         </div>
 
-        {isSuper && (
-          <div className="rounded-xl border border-slate-100 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 xl:col-span-2">
-            <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-slate-500">Kategori Sekolah</h2>
-            <div className="space-y-2">
-              {schools.map((s) => (
-                <div key={s.id} className="flex items-center justify-between gap-3 rounded-lg border border-slate-100 px-3 py-2 dark:border-slate-800">
-                  <div>
-                    <p className="text-sm font-medium">{s.name}</p>
-                    <p className="text-[11px] text-slate-400">{s.code}</p>
-                  </div>
-                  <select value={s.category || ""} onChange={(e) => e.target.value && setSchoolCategory(s.id, e.target.value)} className="input">
-                    <option value="" disabled>Pilih kategori</option>
-                    {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-                  </select>
-                </div>
-              ))}
-              {schools.length === 0 && <p className="text-sm text-slate-400">Belum ada sekolah terdaftar.</p>}
-            </div>
-          </div>
-        )}
+        {isSuper && <SchoolsPanel schools={schools} act={act} />}
 
         {!isSuper && (
           <div className="rounded-xl border border-slate-100 bg-white p-5 text-sm text-slate-600 shadow-sm dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 xl:col-span-2">
@@ -310,6 +290,113 @@ function UserCard({
       {["cluster", "super_admin", "admin"].includes(user.role) && (
         <p className="text-xs text-slate-400">Akses ke semua sekolah aktif, tidak perlu diatur per sekolah.</p>
       )}
+    </div>
+  );
+}
+
+function SchoolsPanel({ schools, act }: { schools: SchoolRow[]; act: (fn: () => Promise<unknown>, ok: string) => Promise<void> }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [category, setCategory] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [editId, setEditId] = useState<string | null>(null);
+  const [editUser, setEditUser] = useState("");
+  const [editPass, setEditPass] = useState("");
+
+  async function addSchool(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    await act(
+      () => apiFetch("/api/admin/users/schools", {
+        method: "POST",
+        body: JSON.stringify({ username, password, category: category || null }),
+      }).then((r: any) => { setUsername(""); setPassword(""); setCategory(""); return r; }),
+      "Sekolah berhasil ditambahkan. Sinkronisasi awal berjalan di latar belakang (sekitar 5-15 menit sampai data tampil).",
+    );
+    setSaving(false);
+  }
+
+  async function saveConnection(schoolId: string) {
+    setSaving(true);
+    await act(
+      () => apiFetch(`/api/admin/users/schools/${schoolId}/connection`, { method: "PUT", body: JSON.stringify({ username: editUser, password: editPass }) })
+        .then(() => { setEditId(null); setEditPass(""); }),
+      "Akun School ID diperbarui dan berhasil login.",
+    );
+    setSaving(false);
+  }
+
+  return (
+    <div className="rounded-xl border border-slate-100 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 xl:col-span-2">
+      <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-slate-500">Sekolah ({schools.length})</h2>
+
+      <form onSubmit={addSchool} className="mb-4 rounded-lg border border-dashed border-blue-200 bg-blue-50/50 p-3 dark:border-blue-900 dark:bg-blue-950/20">
+        <p className="mb-2 text-sm font-semibold text-slate-700 dark:text-slate-200">Tambah Sekolah</p>
+        <p className="mb-2 text-[11px] text-slate-500">
+          Masukkan akun login School ID (dashboard.skul.id) milik sekolah. Nama sekolah diambil otomatis setelah login berhasil; password disimpan terenkripsi.
+        </p>
+        <div className="flex flex-wrap items-end gap-2">
+          <input placeholder="Username School ID" value={username} onChange={(e) => setUsername(e.target.value)} required className="input" autoComplete="off" />
+          <input type="password" placeholder="Password School ID" value={password} onChange={(e) => setPassword(e.target.value)} required className="input" autoComplete="new-password" />
+          <select value={category} onChange={(e) => setCategory(e.target.value)} className="input">
+            <option value="">Kategori (opsional)</option>
+            {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
+          <button type="submit" disabled={saving} className="btn-primary">{saving ? "Memeriksa login..." : "Tambah Sekolah"}</button>
+        </div>
+      </form>
+
+      <div className="space-y-2">
+        {schools.map((s) => (
+          <div key={s.id} className={`rounded-lg border px-3 py-2 dark:border-slate-800 ${s.is_active ? "border-slate-100" : "border-slate-100 bg-slate-50 opacity-70 dark:bg-slate-900/50"}`}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-medium">
+                  {s.name}
+                  {!s.is_active && <span className="ml-2 rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-600">NONAKTIF</span>}
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  {s.code} · akun {s.connection?.username || "-"} · sinkron terakhir {s.last_sync_at ? new Date(s.last_sync_at).toLocaleString("id-ID") : "belum pernah"}
+                </p>
+                {s.connection?.last_error && <p className="text-[11px] text-red-600">{s.connection.last_error}</p>}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={s.category || ""}
+                  onChange={(e) => e.target.value && act(() => apiFetch(`/api/admin/users/schools/${s.id}/category`, { method: "PUT", body: JSON.stringify({ category: e.target.value }) }), "Kategori sekolah diperbarui.")}
+                  className="input text-xs"
+                >
+                  <option value="" disabled>Kategori</option>
+                  {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+                <button
+                  onClick={() => { setEditId(editId === s.id ? null : s.id); setEditUser(s.connection?.username || ""); setEditPass(""); }}
+                  className="btn-secondary text-xs"
+                >
+                  Ganti Akun School ID
+                </button>
+                <button
+                  onClick={() => {
+                    if (s.is_active && !window.confirm(`Nonaktifkan ${s.name}? Sinkronisasi berhenti dan sekolah disembunyikan dari dashboard. Data tidak dihapus.`)) return;
+                    act(() => apiFetch(`/api/admin/users/schools/${s.id}/active`, { method: "PUT", body: JSON.stringify({ is_active: !s.is_active }) }), s.is_active ? "Sekolah dinonaktifkan." : "Sekolah diaktifkan kembali.");
+                  }}
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${s.is_active ? "border-red-200 text-red-600 hover:bg-red-50" : "border-green-200 text-green-700 hover:bg-green-50"}`}
+                >
+                  {s.is_active ? "Nonaktifkan" : "Aktifkan"}
+                </button>
+              </div>
+            </div>
+            {editId === s.id && (
+              <form onSubmit={(e) => { e.preventDefault(); saveConnection(s.id); }} className="mt-2 flex flex-wrap items-center gap-2">
+                <input value={editUser} onChange={(e) => setEditUser(e.target.value)} placeholder="Username School ID" required className="input text-xs" autoComplete="off" />
+                <input type="password" value={editPass} onChange={(e) => setEditPass(e.target.value)} placeholder="Password School ID" required className="input text-xs" autoComplete="new-password" />
+                <button type="submit" disabled={saving} className="btn-primary text-xs">{saving ? "Memeriksa..." : "Simpan & Uji Login"}</button>
+              </form>
+            )}
+          </div>
+        ))}
+        {schools.length === 0 && <p className="text-sm text-slate-400">Belum ada sekolah terdaftar.</p>}
+      </div>
     </div>
   );
 }
