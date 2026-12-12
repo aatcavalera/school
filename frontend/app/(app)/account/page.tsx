@@ -38,7 +38,7 @@ export default function AccountPage() {
     <div className="grid max-w-5xl grid-cols-1 items-start gap-5 lg:grid-cols-2">
       <section className="card">
         <div className="flex items-center gap-4">
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#0b1f4d] text-sm font-bold text-amber-300">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-brand-royal to-brand-cyan text-sm font-bold text-white">
             {(me?.username || "?").slice(0, 2).toUpperCase()}
           </div>
           <div>

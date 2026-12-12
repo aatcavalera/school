@@ -6,6 +6,7 @@ import AttendanceView from "@/components/dashboard/AttendanceView";
 import MapelView from "@/components/dashboard/MapelView";
 import { periodLabel, today } from "@/components/dashboard/ui";
 import { apiFetch } from "@/lib/api";
+import { KraniumMark } from "@/components/brand/Kranium";
 
 type View = "siswa" | "guru" | "mapel";
 const VIEW_TITLE: Record<View, string> = {
@@ -108,20 +109,18 @@ function TvScreen() {
   const school = schools.find((s) => s.id === schoolId);
 
   return (
-    <div className="min-h-screen bg-slate-100 dark:bg-slate-950">
-      <header className="flex items-center justify-between gap-6 bg-[#0b1f4d] px-6 py-3 text-white">
+    <div className="min-h-screen bg-[#eef4fb] dark:bg-slate-950">
+      <header className="flex items-center justify-between gap-6 bg-brand-navy bg-[radial-gradient(80%_120%_at_100%_0%,rgba(0,181,255,0.22),transparent_60%)] px-6 py-3 text-white">
         <div className="flex items-center gap-4">
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-white/10">
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><path d="M12 3L2 8l10 5 10-5-10-5z" /><path d="M2 12l10 5 10-5" /><path d="M2 16l10 5 10-5" /></svg>
-          </div>
+          <KraniumMark size={44} />
           <div>
             <h1 className="text-2xl font-extrabold uppercase tracking-wide">{view ? VIEW_TITLE[view] : "Dashboard"}</h1>
             {schools.length > 1 ? (
-              <select value={schoolId} onChange={(e) => setSchoolId(e.target.value)} className="mt-0.5 cursor-pointer bg-transparent text-lg font-bold text-yellow-400 outline-none">
+              <select value={schoolId} onChange={(e) => setSchoolId(e.target.value)} className="mt-0.5 cursor-pointer bg-transparent text-lg font-bold text-cyan-300 outline-none">
                 {schools.map((s) => <option key={s.id} value={s.id} className="text-slate-900">{s.name}</option>)}
               </select>
             ) : (
-              <p className="text-lg font-bold text-yellow-400">{school?.name || ""}</p>
+              <p className="text-lg font-bold text-cyan-300">{school?.name || ""}</p>
             )}
           </div>
         </div>

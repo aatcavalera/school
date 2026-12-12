@@ -91,11 +91,17 @@ function SyncSection({ schoolId, canSync, schoolName }: { schoolId: string; canS
   const [runs, setRuns] = useState<SyncRun[] | null>(null);
   const [msg, setMsg] = useState<Msg>(null);
   const [busy, setBusy] = useState(false);
+  const [alerts, setAlerts] = useState<{ severity: string; message: string; domain?: string; school_id?: string }[]>([]);
 
   const load = useCallback(() => {
     apiFetch(`/api/sync/runs?school_id=${encodeURIComponent(schoolId)}`).then(setRuns).catch((e) => { setRuns([]); setMsg({ type: "err", text: e.message }); });
   }, [schoolId]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    apiFetch("/api/operations/status")
+      .then((st) => setAlerts(st.alerts.filter((a: any) => !a.school_id || a.school_id === schoolId)))
+      .catch(() => {});
+  }, [schoolId]);
 
   async function syncNow() {
     setBusy(true);
@@ -131,6 +137,16 @@ function SyncSection({ schoolId, canSync, schoolName }: { schoolId: string; canS
         </div>
       </div>
       {msg && <div className="mt-4"><Message msg={msg} /></div>}
+      {alerts.length > 0 && (
+        <ul className="mt-4 space-y-2">
+          {alerts.map((a, i) => (
+            <li key={i} className={`flex items-start gap-2 rounded-lg px-3 py-2 text-sm ${a.severity === "critical" ? "bg-red-50 text-red-800" : "bg-amber-50 text-amber-900"}`}>
+              <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${a.severity === "critical" ? "bg-red-500" : "bg-amber-500"}`} />
+              <span>{a.domain ? <b className="font-medium">{DOMAIN_LABEL[a.domain] || a.domain}: </b> : null}{a.message}</span>
+            </li>
+          ))}
+        </ul>
+      )}
 
       <div className="mt-5 overflow-x-auto">
         <table className="w-full text-sm">
