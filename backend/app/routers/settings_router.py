@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.access import CurrentUser, get_current_user, require_school_access, resolve_school_id
+from app.access import CurrentUser, get_current_user, require_school_access, require_school_role, require_super_admin, resolve_school_id
 from app.db import get_db
 from app.models import Parameter
 from app.models_multitenant import School
@@ -30,7 +30,7 @@ async def list_parameters(username: str = Depends(get_current_username), db: Asy
 
 @router.put("/parameters")
 async def upsert_parameter(
-    payload: ParameterIn, username: str = Depends(get_current_username), db: AsyncSession = Depends(get_db)
+    payload: ParameterIn, _admin: CurrentUser = Depends(require_super_admin), db: AsyncSession = Depends(get_db)
 ):
     stmt = pg_insert(Parameter).values(key=payload.key, value=payload.value, keterangan=payload.keterangan)
     stmt = stmt.on_conflict_do_update(
@@ -76,7 +76,7 @@ async def set_school_hours(
     db: AsyncSession = Depends(get_db),
 ):
     selected = await resolve_school_id(db, user, school_id)
-    await require_school_access(db, user, selected)
+    await require_school_role(db, user, selected, "school_admin")
     school = await db.get(School, selected)
     school.school_start_time = payload.school_start_time
     school.late_cutoff_time = payload.late_cutoff_time

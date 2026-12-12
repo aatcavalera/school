@@ -136,12 +136,19 @@ async def get_filters(
 
 @router.get("/guru")
 async def get_guru_dashboard(
+    start: Optional[dt.date] = Query(default=None),
+    end: Optional[dt.date] = Query(default=None),
     school_id: Optional[str] = Query(default=None),
     user: CurrentUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     selected_school = await resolve_school_id(db, user, school_id)
-    return await build_guru_dashboard(db, selected_school)
+    cache_key = "|".join(map(str, ["guru", selected_school, start, end]))
+    if cached := dashboard_cache.get(cache_key):
+        return cached
+    response = await build_guru_dashboard(db, selected_school, start, end)
+    dashboard_cache.set(cache_key, response)
+    return response
 
 
 @router.get("/guru-siswa/filters")
@@ -171,12 +178,19 @@ async def get_guru_siswa_dashboard(
         end = dt.date.today()
     if start is None:
         start = end - dt.timedelta(days=6)
-    return await build_guru_siswa_dashboard(db, start, end, jenjang, kelas, mapel, guru, selected_school)
+    cache_key = "|".join(map(str, ["mapel", selected_school, start, end, jenjang, kelas, mapel, guru]))
+    if cached := dashboard_cache.get(cache_key):
+        return cached
+    response = await build_guru_siswa_dashboard(db, start, end, jenjang, kelas, mapel, guru, selected_school)
+    dashboard_cache.set(cache_key, response)
+    return response
 
 
 @router.get("")
 async def get_dashboard(
     tanggal: Optional[dt.date] = Query(default=None),
+    start: Optional[dt.date] = Query(default=None),
+    end: Optional[dt.date] = Query(default=None),
     jenjang: Optional[str] = Query(default="Semua"),
     kelas: Optional[str] = Query(default="Semua"),
     wali_kelas: Optional[str] = Query(default="Semua"),
@@ -187,10 +201,10 @@ async def get_dashboard(
 ):
     if (await db.execute(select(func.count()).select_from(School))).scalar_one() > 0:
         selected_school = await resolve_school_id(db, user, school_id)
-        cache_key = "|".join(map(str, [selected_school, tanggal, jenjang, kelas, wali_kelas, tahun_ajaran]))
+        cache_key = "|".join(map(str, [selected_school, tanggal, start, end, jenjang, kelas, wali_kelas, tahun_ajaran]))
         if cached := dashboard_cache.get(cache_key):
             return cached
-        response = await build_synced_dashboard(db, tanggal, jenjang, kelas, wali_kelas, tahun_ajaran, selected_school)
+        response = await build_synced_dashboard(db, tanggal, jenjang, kelas, wali_kelas, tahun_ajaran, selected_school, start, end)
         dashboard_cache.set(cache_key, response)
         return response
     if tanggal is None:

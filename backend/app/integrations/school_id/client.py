@@ -292,6 +292,30 @@ class SchoolIdClient:
         }
         return [{key: row[key] for key in allowed if key in row} for row in payload if isinstance(row, dict)]
 
+    def fetch_teacher_attendance(self, *, start_date: str, end_date: str) -> list[dict]:
+        """Presensi harian guru: satu baris per guru per tanggal (grid penuh).
+
+        Endpoint yang sama dipakai halaman 'Rekap Presensi Guru' School ID.
+        Baris mentah memuat koordinat, foto, alamat dan token perangkat - hanya
+        field di allowlist di bawah yang dikembalikan.
+        """
+        response = self._request(
+            "GET", "/school/attendance/re-teacher-attendance-per-school",
+            params={"start_date": start_date, "end_date": end_date, "page": 1},
+            headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if isinstance(payload, dict) and isinstance(payload.get("data"), list):
+            payload = payload["data"]
+        if not isinstance(payload, list):
+            raise SchoolIdError("Envelope presensi guru berubah")
+        allowed = {
+            "user_id", "user_name", "date", "status", "clock_in_time", "clock_out_time",
+            "clock_in_status", "clock_out_status", "clock_in_reason", "clock_out_reason", "updated_at",
+        }
+        return [{key: row[key] for key in allowed if key in row} for row in payload if isinstance(row, dict)]
+
     def fetch_schedules(self, *, class_uuid: str, school_year_id: str) -> tuple[list[dict], bool]:
         """Jadwal pelajaran untuk satu kelas. Returns (rows, is_data_complete).
 
