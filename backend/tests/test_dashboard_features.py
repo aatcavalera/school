@@ -98,3 +98,35 @@ class AccessTests(unittest.TestCase):
         self.assertIsNone(renewed_token(create_access_token("tv")))
         self.assertIsNone(renewed_token("not-a-token"))
         self.assertIsNone(renewed_token(None))
+
+
+class ClassAttendanceSourceFormatTests(unittest.TestCase):
+    def test_school_id_display_date_and_count_text(self):
+        from app.sync_service import leading_int, parse_date
+        self.assertEqual(parse_date("15/11/2025"), D(2025, 11, 15))
+        self.assertEqual(parse_date("2025-11-15"), D(2025, 11, 15))
+        self.assertEqual(leading_int("12 Siswa"), 12)
+        self.assertEqual(leading_int(3), 3)
+        self.assertEqual(leading_int(None), 0)
+
+    def test_real_shaped_row_maps_teacher_and_times(self):
+        row = {
+            "uuid": "u1", "id": 9, "date": "03/12/2026", "time_from": "08:45:00", "time_to": "10:15:00",
+            "class": "X.1", "subject": "Matematika", "present_count": "30 Siswa", "absent_count": "2 Siswa",
+            "actor_id": 77, "actor_type": "App\\Models\\Teacher",
+        }
+        result = SyncService()._normalize_class_attendance("s1", row, {"77": "Guru Mat"})
+        self.assertEqual(result["attendance_date"], D(2026, 12, 3))
+        self.assertEqual(result["teacher_name"], "Guru Mat")
+        self.assertEqual((result["present_count"], result["absent_count"]), (30, 2))
+        self.assertEqual(result["start_time"], "08:45:00")
+
+
+class SchoolRegistrationTests(unittest.TestCase):
+    def test_school_create_requires_https_and_known_category(self):
+        from pydantic import ValidationError
+        from app.routers.admin_users import DEFAULT_SCHOOL_ID_URL, SchoolCreate
+        self.assertTrue(DEFAULT_SCHOOL_ID_URL.startswith("https://"))
+        with self.assertRaises(ValidationError):
+            SchoolCreate(username="", password="x")
+        self.assertEqual(SchoolCreate(username="u", password="p").base_url, DEFAULT_SCHOOL_ID_URL)

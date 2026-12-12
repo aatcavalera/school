@@ -52,7 +52,7 @@ CONTRACTS: dict[str, DataContract] = {
         endpoint="/ajax/get/teachers",
         fields=frozenset(
             {
-                "uuid", "nuptk", "name", "dob", "gender", "active",
+                "uuid", "id", "nuptk", "name", "dob", "gender", "active",
                 "homeroom_class_id", "class", "created_at", "updated_at",
             }
         ),
@@ -100,15 +100,18 @@ CONTRACTS: dict[str, DataContract] = {
     ),
     "class_attendances": DataContract(
         name="class_attendances",
+        # Terverifikasi 2026-12-12 terhadap data nyata (TELAGA 113 sesi, KABILA 3):
+        # date = "DD/MM/YYYY", class & subject = nama (string), present_count /
+        # absent_count = teks "N Siswa", guru = actor_id (id numerik guru) dengan
+        # actor_type "App\\Models\\Teacher". Endpoint hanya mengembalikan baris bila
+        # start_date & end_date (ISO) dikirim. Field "attendances" (rincian per
+        # siswa) dan "note" sengaja tidak disimpan.
         endpoint="/school/class-attendances/index-datatable",
         fields=frozenset(
             {
-                "uuid", "date", "class", "subject", "present_count",
-                "absent_count", "created_at", "updated_at",
-                # Belum pernah teramati di data nyata (kedua sekolah belum pakai fitur ini),
-                # nama field ditambahkan mendahului supaya kalau nanti sekolah mulai isi
-                "teacher", "teacher_uuid", "teacher_name", "session", "session_number",
-                "start_time", "end_time", "class_uuid", "subject_uuid",
+                "uuid", "id", "date", "time_from", "time_to", "class", "class_id",
+                "subject", "subject_id", "present_count", "absent_count",
+                "actor_id", "actor_type", "school_year_id", "created_at", "updated_at",
             }
         ),
         required_fields=frozenset(),

@@ -37,12 +37,28 @@ DOMAIN_MODELS = {
 
 
 def parse_date(value) -> date | None:
+    """ISO ("2026-12-01...") atau format tampilan School ID ("01/12/2026")."""
     if not value:
         return None
+    text = str(value).strip()
     try:
-        return date.fromisoformat(str(value)[:10])
+        return date.fromisoformat(text[:10])
+    except ValueError:
+        pass
+    try:
+        return datetime.strptime(text[:10], "%d/%m/%Y").date()
     except ValueError:
         return None
+
+
+def leading_int(value) -> int:
+    """'12 Siswa' -> 12; angka biasa tetap; selain itu 0."""
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, (int, float)):
+        return int(value)
+    digits = "".join(ch for ch in str(value or "").split(" ")[0] if ch.isdigit())
+    return int(digits) if digits else 0
 
 
 def parse_datetime(value) -> datetime | None:
@@ -315,8 +331,17 @@ class SyncService:
         seperti students/teachers, difilter rentang tanggal lewat extra_params.
         """
         end_date = parse_date(scope.get("end_date")) or datetime.now(timezone.utc).date()
-        start_date = parse_date(scope.get("start_date")) or (end_date - timedelta(days=30))
+        start_date = parse_date(scope.get("start_date"))
+        if start_date is None:
+            # Seluruh tahun ajaran aktif: jumlah sesi per sekolah kecil, dan sesi
+            # lama bisa diisi/diubah guru belakangan.
+            try:
+                year = await self._year(school_id)
+                start_date = year.odd_start or (end_date - timedelta(days=365))
+            except ValueError:
+                start_date = end_date - timedelta(days=365)
         totals = {"seen": 0, "inserted": 0, "updated": 0, "unchanged": 0}
+        teacher_names = await asyncio.to_thread(self._teacher_names_by_id, client)
         iterator = client.iter_pages(
             "class_attendances", page_size=100,
             extra_params={"start_date": start_date.isoformat(), "end_date": end_date.isoformat()},
@@ -325,26 +350,41 @@ class SyncService:
             page = await asyncio.to_thread(lambda: next(iterator, None))
             if page is None:
                 break
-            rows = [self._normalize_class_attendance(school_id, row) for row in page.rows if parse_date(row.get("date"))]
+            rows = [
+                self._normalize_class_attendance(school_id, row, teacher_names)
+                for row in page.rows if parse_date(row.get("date")) and row.get("uuid")
+            ]
             counts = await self._upsert_class_attendances(school_id, rows)
             for key in totals:
                 totals[key] += counts[key]
         await self._checkpoint(school_id, "class_attendances", f"{start_date}:{end_date}", totals)
         return totals
 
-    def _normalize_class_attendance(self, school_id: str, row: dict) -> dict:
-        approved = dict(row)
+    @staticmethod
+    def _teacher_names_by_id(client) -> dict[str, str]:
+        names: dict[str, str] = {}
+        for page in client.iter_pages("teachers", page_size=200):
+            for row in page.rows:
+                if row.get("id") is not None and row.get("name"):
+                    names[str(row["id"])] = str(row["name"])
+        return names
+
+    def _normalize_class_attendance(self, school_id: str, row: dict, teacher_names: dict[str, str] | None = None) -> dict:
+        teacher = None
+        if "teacher" in str(row.get("actor_type") or "").lower() and row.get("actor_id") is not None:
+            teacher = (teacher_names or {}).get(str(row["actor_id"]))
+        approved = {**row, "teacher_name": teacher}
         return {
             "school_id": school_id, "source_uuid": str(row["uuid"]),
             "attendance_date": parse_date(row.get("date")),
             "class_name": str(row.get("class") or "") or None,
             "subject_name": str(row.get("subject") or "") or None,
-            "teacher_name": str(row.get("teacher_name") or row.get("teacher") or "") or None,
-            "session_label": str(row.get("session") or row.get("session_number") or "") or None,
-            "start_time": str(row.get("start_time"))[:8] if row.get("start_time") else None,
-            "end_time": str(row.get("end_time"))[:8] if row.get("end_time") else None,
-            "present_count": int(row.get("present_count") or 0),
-            "absent_count": int(row.get("absent_count") or 0),
+            "teacher_name": teacher,
+            "session_label": None,
+            "start_time": str(row.get("time_from"))[:8] if row.get("time_from") else None,
+            "end_time": str(row.get("time_to"))[:8] if row.get("time_to") else None,
+            "present_count": leading_int(row.get("present_count")),
+            "absent_count": leading_int(row.get("absent_count")),
             "source_updated_at": parse_datetime(row.get("updated_at")),
             "fingerprint": fingerprint(approved), "is_deleted": False,
             "last_synced_at": datetime.now(timezone.utc),

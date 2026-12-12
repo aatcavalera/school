@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -55,8 +55,15 @@ async def jobs(user: CurrentUser = Depends(get_current_user), db: AsyncSession =
 
 
 @router.get("/runs")
-async def runs(user: CurrentUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def runs(
+    school_id: str | None = Query(default=None),
+    user: CurrentUser = Depends(get_current_user), db: AsyncSession = Depends(get_db),
+):
     allowed = await accessible_school_ids(db, user)
+    if school_id:
+        if school_id not in allowed:
+            raise HTTPException(status_code=403, detail="Tidak memiliki akses ke sekolah ini")
+        allowed = [school_id]
     rows = (await db.execute(select(SyncRun).where(SyncRun.school_id.in_(allowed)).order_by(desc(SyncRun.started_at)).limit(100))).scalars().all()
     return [
         {

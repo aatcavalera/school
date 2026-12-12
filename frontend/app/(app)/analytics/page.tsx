@@ -2,10 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import AppShell from "@/components/AppShell";
+import { useSchool } from "@/lib/school";
 import { apiFetch, hasSchoolRole, loadMe, type Me } from "@/lib/api";
 
-type School = { id: string; name: string };
 type Analytics = {
   school: { id: string; code: string; name: string; timezone: string };
   executive: { students: number; teachers: number; classes: number; subjects: number; student_teacher_ratio: number; average_class_size: number; active_year: string | null; last_sync_at: string | null };
@@ -26,21 +25,14 @@ const DOMAIN_NAMES: Record<string, string> = {
 };
 
 export default function AnalyticsPage() {
-  const [schools, setSchools] = useState<School[]>([]);
-  const [schoolId, setSchoolId] = useState("");
+  const { schoolId, ready } = useSchool();
   const [data, setData] = useState<Analytics | null>(null);
   const [insights, setInsights] = useState<Insights | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [refreshToken, setRefreshToken] = useState(0);
 
-  useEffect(() => {
-    apiFetch("/api/sync/schools").then((rows: School[]) => {
-      setSchools(rows);
-      if (rows.length) setSchoolId(rows[0].id);
-      else setLoading(false);
-    }).catch((reason) => { setError(reason.message); setLoading(false); });
-  }, []);
+  useEffect(() => { if (ready && !schoolId) setLoading(false); }, [ready, schoolId]);
 
   useEffect(() => {
     if (!schoolId) return;
@@ -53,26 +45,12 @@ export default function AnalyticsPage() {
   }, [schoolId, refreshToken]);
 
   return (
-    <AppShell>
-      <div className="mb-6 flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
-        <div>
-          <p className="mb-1 text-xs font-bold uppercase tracking-[0.2em] text-blue-600">Portal Analitik Sekolah</p>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">{data?.school.name || "Ringkasan Sekolah"}</h1>
-          <p className="mt-1 text-sm text-slate-500">Kesiswaan, SDM, akademik, kehadiran, dan kesehatan data dalam satu tampilan.</p>
-        </div>
-        <label className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-          Sekolah
-          <select className="input mt-1 block min-w-64 normal-case" value={schoolId} onChange={(event) => setSchoolId(event.target.value)}>
-            {schools.map((school) => <option key={school.id} value={school.id}>{school.name}</option>)}
-          </select>
-        </label>
-      </div>
-
+    <>
       {error && <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>}
       {loading && !data ? <Skeleton /> : data && (
         <Portal data={data} insights={insights} schoolId={schoolId} onCorrected={() => setRefreshToken((v) => v + 1)} />
       )}
-    </AppShell>
+    </>
   );
 }
 

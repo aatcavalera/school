@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import AppShell from "@/components/AppShell";
 import { apiFetch, loadMe, type Me } from "@/lib/api";
 
 type SchoolGrant = { school_id: string; role: string };
 type UserRow = { id: number; username: string; role: string; schools: SchoolGrant[]; diknas_categories: string[]; is_self: boolean };
-type SchoolRow = { id: string; code: string; name: string; category: string | null; is_active: boolean };
+type SchoolRow = {
+  id: string; code: string; name: string; category: string | null; is_active: boolean; last_sync_at: string | null;
+  connection?: { enabled: boolean; last_error: string | null; last_verified_at: string | null; username: string | null } | null;
+};
 
 const SCHOOL_ROLES = [
   { value: "school_admin", label: "Admin Sekolah", hint: "Lihat dashboard, sinkron manual, koreksi data, atur jam sekolah, kelola user viewer & operator sekolahnya" },
@@ -100,21 +102,10 @@ export default function AdminUsersPage() {
       act(() => apiFetch(`/api/admin/users/${userId}/diknas-scope`, { method: "PUT", body: JSON.stringify({ categories }) }), "Scope Diknas diperbarui."),
   };
 
-  async function setSchoolCategory(schoolId: string, category: string) {
-    await act(() => apiFetch(`/api/admin/users/schools/${schoolId}/category`, { method: "PUT", body: JSON.stringify({ category }) }), "Kategori sekolah diperbarui.");
-  }
-
   const roleHint = ALL_ROLES.find((r) => r.value === newRole)?.hint;
 
   return (
-    <AppShell>
-      <h1 className="mb-1 text-xl font-bold text-slate-900 dark:text-white">Kelola User{isSuper ? " & Sekolah" : ""}</h1>
-      <p className="mb-6 text-sm text-slate-500">
-        {isSuper
-          ? "Buat user per sekolah (Admin Sekolah, Operator, Viewer) dengan memilih sekolahnya, atau user lintas sekolah (Diknas, Cluster, Super Admin)."
-          : "Sebagai Admin Sekolah, Anda dapat membuat dan mengelola user Operator dan Viewer untuk sekolah Anda."}
-      </p>
-
+    <>
       {error && <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>}
       {msg && (
         <div className={`mb-4 rounded-xl border p-3 text-sm ${msg.type === "ok" ? "border-green-200 bg-green-50 text-green-700" : "border-red-200 bg-red-50 text-red-700"}`}>
@@ -122,11 +113,14 @@ export default function AdminUsersPage() {
         </div>
       )}
 
-      <div className="mb-6 grid grid-cols-1 gap-4 xl:grid-cols-3">
-        <div className="rounded-xl border border-slate-100 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-slate-500">Buat User Baru</h2>
+      <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[22rem_minmax(0,1fr)]">
+        <div className="space-y-5 xl:sticky xl:top-24">
+        <section className="card">
+          <h2 className="card-title">Tambah pengguna</h2>
+          <p className="card-desc">{isSuper ? "Peran per sekolah atau lintas sekolah." : "Operator atau Viewer untuk sekolah Anda."}</p>
+          <div className="mt-4" />
           <form onSubmit={createUser} className="space-y-3">
-            <input placeholder="Username" value={newUsername} onChange={(e) => setNewUsername(e.target.value)} required minLength={3} maxLength={64} className="input w-full" />
+            <input placeholder="Nama pengguna" value={newUsername} onChange={(e) => setNewUsername(e.target.value)} required minLength={3} maxLength={64} className="input w-full" />
             <input type="password" placeholder="Password (min. 10 karakter)" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required minLength={10} className="input w-full" autoComplete="new-password" />
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-500">Peran</label>
@@ -155,53 +149,37 @@ export default function AdminUsersPage() {
                 </div>
               </div>
             )}
-            <button type="submit" disabled={creating} className="btn-primary w-full">{creating ? "Membuat..." : "Buat User"}</button>
+            <button type="submit" disabled={creating} className="btn-primary w-full">{creating ? "Membuat…" : "Tambah pengguna"}</button>
           </form>
+        </section>
+
+        <section className="card">
+          <h2 className="card-title">Hak akses per peran</h2>
+          <dl className="mt-3 space-y-3 text-sm">
+            {SCHOOL_ROLES.map((r) => (
+              <div key={r.value}>
+                <dt className="font-medium text-slate-800 dark:text-slate-100">{r.label}</dt>
+                <dd className="text-xs leading-relaxed text-slate-500">{r.hint}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
         </div>
 
-        {isSuper && (
-          <div className="rounded-xl border border-slate-100 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 xl:col-span-2">
-            <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-slate-500">Kategori Sekolah</h2>
-            <div className="space-y-2">
-              {schools.map((s) => (
-                <div key={s.id} className="flex items-center justify-between gap-3 rounded-lg border border-slate-100 px-3 py-2 dark:border-slate-800">
-                  <div>
-                    <p className="text-sm font-medium">{s.name}</p>
-                    <p className="text-[11px] text-slate-400">{s.code}</p>
-                  </div>
-                  <select value={s.category || ""} onChange={(e) => e.target.value && setSchoolCategory(s.id, e.target.value)} className="input">
-                    <option value="" disabled>Pilih kategori</option>
-                    {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-                  </select>
-                </div>
-              ))}
-              {schools.length === 0 && <p className="text-sm text-slate-400">Belum ada sekolah terdaftar.</p>}
-            </div>
-          </div>
-        )}
-
-        {!isSuper && (
-          <div className="rounded-xl border border-slate-100 bg-white p-5 text-sm text-slate-600 shadow-sm dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 xl:col-span-2">
-            <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-slate-500">Hak Akses per Peran</h2>
-            <ul className="space-y-2">
-              {SCHOOL_ROLES.map((r) => (
-                <li key={r.value}><span className="font-semibold">{r.label}:</span> {r.hint}</li>
-              ))}
-            </ul>
-          </div>
-        )}
-      </div>
-
-      <div className="rounded-xl border border-slate-100 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-slate-500">Daftar User ({users.length})</h2>
+      <section className="card min-w-0">
+        <div className="mb-4 flex items-baseline justify-between">
+          <h2 className="card-title">Daftar pengguna</h2>
+          <span className="text-sm text-slate-500">{users.length} akun</span>
+        </div>
         <div className="space-y-3">
           {users.map((u) => (
             <UserCard key={u.id} user={u} schools={schools} isSuper={isSuper} handlers={handlers} />
           ))}
-          {users.length === 0 && <p className="text-sm text-slate-400">Belum ada user.</p>}
+          {users.length === 0 && <p className="py-8 text-center text-sm text-slate-400">Belum ada pengguna.</p>}
         </div>
+      </section>
       </div>
-    </AppShell>
+    </>
   );
 }
 
@@ -228,16 +206,16 @@ function UserCard({
   const ungranted = schools.filter((s) => !user.schools.some((g) => g.school_id === s.id));
 
   return (
-    <div className="rounded-lg border border-slate-100 p-4 dark:border-slate-800">
+    <div className="rounded-lg border border-slate-100 p-4 transition hover:border-slate-200 dark:border-slate-800">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <span className="font-semibold">{user.username}</span>
-          <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-500 dark:bg-slate-800">{roleLabel(user.role)}</span>
+          <span className="font-semibold text-slate-900 dark:text-white">{user.username}</span>
+          <span className="ml-2 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800">{roleLabel(user.role)}</span>
           {user.is_self && <span className="ml-2 text-[11px] text-slate-400">(akun Anda)</span>}
         </div>
         {!user.is_self && (
           <div className="flex gap-2">
-            <button onClick={() => setShowPassword((v) => !v)} className="btn-secondary text-xs">Ganti Password</button>
+            <button onClick={() => setShowPassword((v) => !v)} className="btn-secondary text-xs">Ganti password</button>
             <button onClick={() => handlers.remove(user)} className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50">Hapus</button>
           </div>
         )}
@@ -249,7 +227,7 @@ function UserCard({
           className="mb-3 flex flex-wrap items-center gap-2"
         >
           <input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="Password baru (min. 10 karakter)" minLength={10} required className="input text-xs" autoComplete="new-password" />
-          <button type="submit" className="btn-primary text-xs">Simpan Password</button>
+          <button type="submit" className="btn-primary text-xs">Simpan password</button>
         </form>
       )}
 
@@ -303,7 +281,7 @@ function UserCard({
               </label>
             ))}
           </div>
-          <button onClick={() => handlers.diknas(user.id, diknasCategories)} className="btn-secondary text-xs">Simpan Scope</button>
+          <button onClick={() => handlers.diknas(user.id, diknasCategories)} className="btn-secondary text-xs">Simpan scope</button>
         </div>
       )}
 
