@@ -324,15 +324,23 @@ class SchoolIdClient:
         apa adanya (biasanya kosong) tanpa dianggap error.
         """
         contract = CONTRACTS["schedules"]
-        response = self._request(
-            "GET", contract.endpoint,
-            params={"class": class_uuid, "tahun_ajaran": school_year_id},
-            headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
-        )
-        response.raise_for_status()
-        payload = response.json()
-        if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
-            raise SchoolIdError("Envelope jadwal pelajaran berubah")
-        status = payload.get("school_year_status") or {}
-        rows = [sanitize_row(contract, row) for row in payload["data"] if isinstance(row, dict)]
-        return rows, bool(status.get("is_data_complete"))
+        rows: dict[str, dict] = {}
+        complete = False
+        # Halaman Jadwal School ID selalu mengirim `semester` (1 = Ganjil, 2 = Genap).
+        for semester in ("1", "2"):
+            response = self._request(
+                "GET", contract.endpoint,
+                params={"class": class_uuid, "tahun_ajaran": school_year_id, "semester": semester},
+                headers={"Accept": "application/json", "X-Requested-With": "XMLHttpRequest"},
+            )
+            response.raise_for_status()
+            payload = response.json()
+            if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+                raise SchoolIdError("Envelope jadwal pelajaran berubah")
+            complete = complete or bool((payload.get("school_year_status") or {}).get("is_data_complete"))
+            for raw in payload["data"]:
+                if isinstance(raw, dict):
+                    row = sanitize_row(contract, raw)
+                    key = str(row.get("uuid") or f"{semester}:{len(rows)}")
+                    rows[key] = row
+        return list(rows.values()), complete
