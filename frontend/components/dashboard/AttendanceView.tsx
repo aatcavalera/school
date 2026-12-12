@@ -110,25 +110,12 @@ export default function AttendanceView({ data, kind, tv = false }: { data: any; 
               label={single ? `Total ${who} Hadir Hari Ini` : `Total Kehadiran ${who} (record)`}
               value={fmt(isGuru ? data.ringkasan.total_guru_hadir : data.ringkasan.total_siswa_hadir)}
             />
-            {isGuru && <SummaryRow label="Wali Kelas Terpetakan" value={fmt(data.ringkasan.wali_kelas_terpetakan)} />}
           </ul>
         </Panel>
       </div>
 
       <div className="mb-4 grid grid-cols-1 gap-3 xl:grid-cols-12">
-        {isGuru ? (
-          <Panel title="Komposisi Jenis Kelamin Guru" className="xl:col-span-3">
-            <ul className="space-y-2 text-sm">
-              {data.komposisi_gender.map((g: any) => (
-                <li key={g.status} className="flex items-center justify-between">
-                  <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full" style={{ background: g.color }} />{g.status}</span>
-                  <span className="font-medium">{g.jumlah} ({g.persen}%)</span>
-                </li>
-              ))}
-              {data.komposisi_gender.length === 0 && <li className="text-slate-400">Belum ada data guru.</li>}
-            </ul>
-          </Panel>
-        ) : (
+        {!isGuru && (
           <Panel title="Persentase Kehadiran per Jenjang" className="xl:col-span-3">
             <div className="grid grid-cols-3 gap-2">
               {data.per_jenjang.map((j: any) => (
@@ -151,7 +138,7 @@ export default function AttendanceView({ data, kind, tv = false }: { data: any; 
         )}
 
         {isGuru ? (
-          <Panel title="Kehadiran Guru Terendah" className="xl:col-span-3">
+          <Panel title="Kehadiran Guru Terendah" className="xl:col-span-6">
             {data.per_guru.length ? (
               <ResponsiveContainer width="100%" height={240}>
                 <BarChart data={data.per_guru.slice(0, 10)} layout="vertical" margin={{ left: 10 }}>

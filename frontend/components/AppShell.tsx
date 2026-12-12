@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { apiFetch, type Me } from "@/lib/api";
 import { SchoolProvider, useSchool } from "@/lib/school";
+import { KraniumLogo } from "@/components/brand/Kranium";
 
 type NavItem = { href: string; label: string; icon: ReactNode; show?: (me: Me | null) => boolean; external?: boolean };
 
@@ -52,14 +53,14 @@ const NAV: { group: string; items: NavItem[] }[] = [
 ];
 
 const PAGES: { prefix: string; title: string; subtitle: string; schoolScoped: boolean }[] = [
-  { prefix: "/analytics", title: "Ringkasan sekolah", subtitle: "Kesiswaan, guru, akademik, dan kesehatan data", schoolScoped: true },
+  { prefix: "/analytics", title: "Ringkasan sekolah", subtitle: "Gambaran umum sekolah dan kualitas data", schoolScoped: true },
   { prefix: "/dashboard/siswa", title: "Absensi siswa", subtitle: "Kehadiran harian siswa dari School ID", schoolScoped: true },
   { prefix: "/dashboard/guru", title: "Absensi guru", subtitle: "Presensi masuk-pulang guru dari School ID", schoolScoped: true },
   { prefix: "/dashboard/mapel", title: "Monitoring mapel", subtitle: "Sesi pelajaran, guru mengajar, dan kehadiran per mata pelajaran", schoolScoped: true },
   { prefix: "/settings", title: "Pengaturan sekolah", subtitle: "Jam sekolah dan sinkronisasi School ID", schoolScoped: true },
   { prefix: "/admin/users", title: "Pengguna", subtitle: "Akun dan hak akses per sekolah", schoolScoped: false },
   { prefix: "/admin/schools", title: "Sekolah", subtitle: "Sekolah terdaftar dan akun School ID-nya", schoolScoped: false },
-  { prefix: "/operations", title: "Sistem", subtitle: "Kinerja API, antrean sinkronisasi, dan storage", schoolScoped: false },
+  { prefix: "/operations", title: "Sistem", subtitle: "Kinerja API, database, dan parameter platform", schoolScoped: false },
   { prefix: "/account", title: "Akun saya", subtitle: "Profil dan keamanan akun", schoolScoped: false },
 ];
 
@@ -95,14 +96,8 @@ function Shell({ children }: { children: ReactNode }) {
 
   const sidebar = (
     <div className="flex h-full flex-col">
-      <div className="flex items-center gap-3 px-5 pb-6 pt-5">
-        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/10 text-white ring-1 ring-inset ring-white/15">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="M12 3L2 8l10 5 10-5-10-5z" /><path d="M2 12l10 5 10-5" /><path d="M2 16l10 5 10-5" /></svg>
-        </div>
-        <div className="leading-tight">
-          <p className="text-sm font-semibold text-white">School Intelligence</p>
-          <p className="text-[11px] text-blue-200/70">Monitoring absensi</p>
-        </div>
+      <div className="px-5 pb-7 pt-6">
+        <KraniumLogo tone="light" size={34} />
       </div>
 
       <nav className="flex-1 space-y-6 overflow-y-auto px-3" aria-label="Menu utama">
@@ -111,7 +106,7 @@ function Shell({ children }: { children: ReactNode }) {
           if (!items.length) return null;
           return (
             <div key={group.group}>
-              <p className="mb-1.5 px-3 text-[11px] font-medium tracking-wide text-blue-200/50">{group.group}</p>
+              <p className="mb-1.5 px-3 text-[11px] font-medium tracking-wide text-cyan-100/45">{group.group}</p>
               <ul className="space-y-0.5">
                 {items.map((item) => {
                   const active = !item.external && pathname.startsWith(item.href);
@@ -123,11 +118,11 @@ function Shell({ children }: { children: ReactNode }) {
                         target={item.external ? "_blank" : undefined}
                         aria-current={active ? "page" : undefined}
                         className={`group relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 ${
-                          active ? "bg-white/10 text-white" : "text-blue-100/70 hover:bg-white/5 hover:text-white"
+                          active ? "bg-gradient-to-r from-brand-royal/60 to-brand-cyan/10 text-white ring-1 ring-inset ring-white/10" : "text-blue-100/70 hover:bg-white/5 hover:text-white"
                         }`}
                       >
-                        {active && <span className="absolute inset-y-1.5 left-0 w-[3px] rounded-r bg-amber-400" aria-hidden />}
-                        <span className={active ? "text-amber-300" : "text-blue-200/60 group-hover:text-blue-100"}>{item.icon}</span>
+                        {active && <span className="absolute inset-y-1.5 left-0 w-[3px] rounded-r bg-brand-cyan" aria-hidden />}
+                        <span className={active ? "text-cyan-300" : "text-blue-200/60 group-hover:text-blue-100"}>{item.icon}</span>
                         <span className="flex-1">{item.label}</span>
                         {item.external && <span className="text-[10px] text-blue-200/40">↗</span>}
                       </Link>
@@ -142,7 +137,7 @@ function Shell({ children }: { children: ReactNode }) {
 
       <div className="m-3 rounded-xl bg-white/5 p-3 ring-1 ring-inset ring-white/10">
         <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-400/90 text-xs font-bold text-[#0b1f4d]">{initials}</div>
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-brand-cyan to-brand-teal text-xs font-bold text-white">{initials}</div>
           <div className="min-w-0 flex-1 leading-tight">
             <p className="truncate text-sm font-semibold text-white">{me?.username || "…"}</p>
             <p className="truncate text-[11px] text-blue-200/70">{me ? ROLE_LABEL[me.role] || me.role : ""}</p>
@@ -161,17 +156,17 @@ function Shell({ children }: { children: ReactNode }) {
   );
 
   return (
-    <div className="min-h-dvh bg-slate-50 dark:bg-slate-950">
+    <div className="min-h-dvh bg-[#f4f8fd] dark:bg-slate-950">
       <a href="#konten" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-white focus:px-3 focus:py-2 focus:text-sm focus:shadow">
         Lewati ke konten
       </a>
 
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 bg-[#0b1f4d] lg:block">{sidebar}</aside>
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 bg-brand-navy bg-[radial-gradient(120%_60%_at_0%_100%,rgba(0,181,255,0.18),transparent_60%)] lg:block">{sidebar}</aside>
 
       {mobileOpen && (
         <div className="fixed inset-0 z-40 lg:hidden">
           <div className="absolute inset-0 bg-slate-900/50" onClick={() => setMobileOpen(false)} />
-          <aside className="absolute inset-y-0 left-0 w-72 bg-[#0b1f4d] shadow-2xl">
+          <aside className="absolute inset-y-0 left-0 w-72 bg-brand-navy shadow-2xl">
             <button onClick={() => setMobileOpen(false)} className="absolute right-3 top-5 rounded-md p-1 text-blue-100/70 hover:text-white" aria-label="Tutup menu">{I.close}</button>
             {sidebar}
           </aside>
@@ -179,16 +174,16 @@ function Shell({ children }: { children: ReactNode }) {
       )}
 
       <div className="lg:pl-64">
-        <header className="sticky top-0 z-20 border-b border-slate-200/80 bg-white/85 backdrop-blur dark:border-slate-800 dark:bg-slate-900/85">
+        <header className="sticky top-0 z-20 border-b border-[#0B1F4B]/[0.06] bg-white/80 backdrop-blur dark:border-slate-800 dark:bg-slate-900/85">
           <div className="mx-auto flex max-w-[1600px] items-center gap-4 px-4 py-3 sm:px-6">
             <button onClick={() => setMobileOpen(true)} className="rounded-md p-1.5 text-slate-600 hover:bg-slate-100 lg:hidden" aria-label="Buka menu">{I.menu}</button>
             <div className="min-w-0 flex-1">
-              <h1 className="truncate text-lg font-semibold tracking-tight text-slate-900 dark:text-white">{page?.title || "School Intelligence"}</h1>
+              <h1 className="truncate text-lg font-semibold tracking-tight text-brand-navy dark:text-white">{page?.title || "Kranium School Intelligence"}</h1>
               {page?.subtitle && <p className="hidden truncate text-xs text-slate-500 sm:block">{page.subtitle}</p>}
             </div>
             {page?.schoolScoped && schools.length > 0 && (
-              <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white py-1 pl-3 pr-1 text-sm shadow-sm transition focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-800">
-                <span className="text-slate-400">{I.school}</span>
+              <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white py-1 pl-3 pr-1 text-sm shadow-sm transition focus-within:border-brand-royal focus-within:ring-2 focus-within:ring-brand-royal/15 dark:border-slate-700 dark:bg-slate-800">
+                <span className="text-brand-royal">{I.school}</span>
                 <span className="sr-only">Sekolah</span>
                 {schools.length > 1 ? (
                   <select value={schoolId} onChange={(e) => setSchoolId(e.target.value)} className="max-w-[14rem] cursor-pointer bg-transparent py-1 pr-2 font-medium text-slate-800 outline-none dark:text-white">
