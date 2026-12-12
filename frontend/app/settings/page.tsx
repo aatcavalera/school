@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, hasSchoolRole, loadMe, type Me } from "@/lib/api";
 
 type ParamRow = { key: string; value: string; keterangan: string | null };
 type SyncRun = {
@@ -28,20 +28,36 @@ export default function SettingsPage() {
   const [startTime, setStartTime] = useState("");
   const [cutoffTime, setCutoffTime] = useState("");
   const [hoursMsg, setHoursMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [me, setMe] = useState<Me | null>(null);
+  const [schools, setSchools] = useState<{ id: string; name: string }[]>([]);
+  const [hoursSchoolId, setHoursSchoolId] = useState("");
+  const canEditHours = hasSchoolRole(me, hoursSchoolId, "school_admin");
 
-  async function refresh() {
-    const [p, syncRuns, schoolHours] = await Promise.all([
-      apiFetch("/api/settings/parameters"),
-      apiFetch("/api/sync/runs"),
-      apiFetch("/api/settings/school-hours").catch(() => null),
-    ]);
-    setParams(p);
-    setRuns(syncRuns);
-    if (schoolHours) {
+  useEffect(() => {
+    loadMe().then(setMe).catch(() => {});
+    apiFetch("/api/sync/schools").then((rows) => {
+      setSchools(rows);
+      if (rows.length) setHoursSchoolId(rows[0].id);
+    }).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!hoursSchoolId) return;
+    setHoursMsg(null);
+    apiFetch(`/api/settings/school-hours?school_id=${encodeURIComponent(hoursSchoolId)}`).then((schoolHours) => {
       setHours(schoolHours);
       setStartTime(schoolHours.school_start_time || "");
       setCutoffTime(schoolHours.late_cutoff_time || "");
-    }
+    }).catch(() => {});
+  }, [hoursSchoolId]);
+
+  async function refresh() {
+    const [p, syncRuns] = await Promise.all([
+      apiFetch("/api/settings/parameters"),
+      apiFetch("/api/sync/runs"),
+    ]);
+    setParams(p);
+    setRuns(syncRuns);
   }
 
   useEffect(() => {
@@ -52,12 +68,11 @@ export default function SettingsPage() {
     e.preventDefault();
     setHoursMsg(null);
     try {
-      await apiFetch("/api/settings/school-hours", {
+      await apiFetch(`/api/settings/school-hours?school_id=${encodeURIComponent(hoursSchoolId)}`, {
         method: "PUT",
         body: JSON.stringify({ school_start_time: startTime, late_cutoff_time: cutoffTime }),
       });
       setHoursMsg({ type: "ok", text: "Jam sekolah berhasil disimpan." });
-      await refresh();
     } catch (err: any) {
       setHoursMsg({ type: "err", text: err.message });
     }
@@ -149,21 +164,33 @@ export default function SettingsPage() {
               mengirim status telat sebagai nilai terpisah).
             </p>
             <form onSubmit={saveHours} className="space-y-3">
+              {schools.length > 1 && (
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-500">Sekolah</label>
+                  <select value={hoursSchoolId} onChange={(e) => setHoursSchoolId(e.target.value)} className="input w-full">
+                    {schools.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  </select>
+                </div>
+              )}
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-500">Jam Masuk Sekolah</label>
                 <input
                   type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)}
-                  required className="input w-full"
+                  required disabled={!canEditHours} className="input w-full disabled:opacity-60"
                 />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-500">Batas Terlambat</label>
                 <input
                   type="time" value={cutoffTime} onChange={(e) => setCutoffTime(e.target.value)}
-                  required className="input w-full"
+                  required disabled={!canEditHours} className="input w-full disabled:opacity-60"
                 />
               </div>
-              <button type="submit" className="btn-primary w-full">Simpan Jam Sekolah</button>
+              {canEditHours ? (
+                <button type="submit" className="btn-primary w-full">Simpan Jam Sekolah</button>
+              ) : (
+                <p className="text-xs text-slate-400">Hanya Admin Sekolah yang dapat mengubah jam sekolah.</p>
+              )}
               {hoursMsg && (
                 <div className={`rounded-lg px-3 py-2 text-sm ${hoursMsg.type === "ok" ? "bg-green-50 text-green-700" : "bg-red-50 text-red-600"}`}>
                   {hoursMsg.text}
@@ -172,6 +199,7 @@ export default function SettingsPage() {
             </form>
           </div>
 
+          {me?.is_super_admin && (
           <div className="rounded-xl bg-white p-5 shadow-card dark:bg-slate-900">
             <h2 className="mb-3 text-base font-semibold">Parameter Jam Sekolah (Legacy)</h2>
             <div className="space-y-3">
@@ -188,6 +216,7 @@ export default function SettingsPage() {
               {params.length === 0 && <p className="text-sm text-slate-400">Belum ada parameter.</p>}
             </div>
           </div>
+          )}
 
           <div className="rounded-xl bg-white p-5 shadow-card dark:bg-slate-900">
             <h2 className="mb-3 text-base font-semibold">Ganti Password</h2>

@@ -42,3 +42,25 @@ def get_current_username(token: str | None = Depends(oauth2_scheme), cookie_toke
         return username
     except JWTError:
         raise credentials_exception
+
+
+def renewed_token(token: str | None) -> str | None:
+    """Sesi bergeser: token valid yang sudah lewat separuh umurnya diganti baru.
+
+    Layar TV memanggil API tiap menit; tanpa ini sesi habis setelah
+    jwt_expire_minutes dan layar kembali ke halaman login. Token yang sudah
+    kedaluwarsa tidak pernah diperpanjang.
+    """
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
+    except JWTError:
+        return None
+    subject, exp = payload.get("sub"), payload.get("exp")
+    if not subject or not exp:
+        return None
+    remaining = exp - datetime.now(timezone.utc).timestamp()
+    if remaining > settings.jwt_expire_minutes * 60 / 2:
+        return None
+    return create_access_token(subject)

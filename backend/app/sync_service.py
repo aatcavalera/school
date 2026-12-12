@@ -24,6 +24,7 @@ from app.models_multitenant import (
     SyncedTeacher,
     SyncedDomainRecord,
     SyncedStudentAttendance,
+    SyncedTeacherAttendance,
 )
 
 
@@ -147,6 +148,8 @@ class SyncService:
                 counts = await self._sync_class_attendances(client, school_id, scope or {})
             elif domain == "schedules":
                 counts = await self._sync_schedules(client, school_id, scope or {})
+            elif domain == "teacher_attendance_daily":
+                counts = await self._sync_teacher_attendance(client, school_id, scope or {})
             else:
                 school_year_uuid = (scope or {}).get("school_year_uuid")
                 if domain == "students" and not school_year_uuid:
@@ -230,6 +233,80 @@ class SyncService:
             "fingerprint": fingerprint(approved), "source_updated_at": parse_datetime(row.get("updated_at")),
             "last_synced_at": datetime.now(timezone.utc),
         }
+
+    async def _sync_teacher_attendance(self, client, school_id: str, scope: dict) -> dict:
+        end_date = parse_date(scope.get("end_date")) or datetime.now(timezone.utc).date()
+        start_date = parse_date(scope.get("start_date")) or (end_date - timedelta(days=7))
+        totals = {"seen": 0, "inserted": 0, "updated": 0, "unchanged": 0}
+        current = start_date
+        while current <= end_date:
+            # Per minggu agar respons grid (guru x hari) tetap kecil.
+            chunk_end = min(current + timedelta(days=6), end_date)
+            source_rows = await asyncio.to_thread(
+                client.fetch_teacher_attendance, start_date=current.isoformat(), end_date=chunk_end.isoformat(),
+            )
+            rows = [
+                normalized for row in source_rows
+                if (normalized := self._normalize_teacher_attendance(school_id, row)) is not None
+            ]
+            counts = await self._upsert_teacher_attendance(school_id, rows)
+            for key in totals:
+                totals[key] += counts[key]
+            current = chunk_end + timedelta(days=1)
+        await self._checkpoint(school_id, "teacher_attendance_daily", f"{start_date}:{end_date}", totals)
+        return totals
+
+    def _normalize_teacher_attendance(self, school_id: str, row: dict) -> dict | None:
+        attendance_date = parse_date(row.get("date"))
+        name = str(row.get("user_name") or "").strip()
+        status = str(row.get("status") or "").strip()
+        if attendance_date is None or not name or status.lower() in {"weekend", "libur", "holiday"}:
+            return None
+        approved = {
+            "date": attendance_date.isoformat(), "name": name, "status": status,
+            "clock_in_time": row.get("clock_in_time"), "clock_out_time": row.get("clock_out_time"),
+            "reason": row.get("clock_in_reason") or row.get("clock_out_reason"),
+        }
+        return {
+            "school_id": school_id, "attendance_date": attendance_date,
+            "teacher_key": hashlib.sha256(" ".join(name.lower().split()).encode()).hexdigest()[:32],
+            "teacher_name": name[:255], "status": status[:32],
+            "clock_in_time": str(row.get("clock_in_time"))[:32] if row.get("clock_in_time") else None,
+            "clock_out_time": str(row.get("clock_out_time"))[:32] if row.get("clock_out_time") else None,
+            "reason": (approved["reason"] or None) and str(approved["reason"])[:255],
+            "fingerprint": fingerprint(approved), "last_synced_at": datetime.now(timezone.utc),
+        }
+
+    async def _upsert_teacher_attendance(self, school_id: str, rows: list[dict]) -> dict:
+        counts = {"seen": len(rows), "inserted": 0, "updated": 0, "unchanged": 0}
+        if not rows:
+            return counts
+        # Satu guru bisa muncul dua kali di tanggal yang sama bila namanya kembar;
+        # baris terakhir menang agar ON CONFLICT tidak bentrok dalam satu statement.
+        rows = list({(row["attendance_date"], row["teacher_key"]): row for row in rows}.values())
+        dates = {row["attendance_date"] for row in rows}
+        async with SessionLocal() as db:
+            existing = {
+                (d, k): fp for d, k, fp in (await db.execute(select(
+                    SyncedTeacherAttendance.attendance_date, SyncedTeacherAttendance.teacher_key, SyncedTeacherAttendance.fingerprint,
+                ).where(SyncedTeacherAttendance.school_id == school_id, SyncedTeacherAttendance.attendance_date.in_(dates)))).all()
+            }
+            changed = []
+            for row in rows:
+                old = existing.get((row["attendance_date"], row["teacher_key"]))
+                if old is None: counts["inserted"] += 1; changed.append(row)
+                elif old != row["fingerprint"]: counts["updated"] += 1; changed.append(row)
+                else: counts["unchanged"] += 1
+            for start in range(0, len(changed), 500):
+                batch = changed[start:start + 500]
+                stmt = pg_insert(SyncedTeacherAttendance).values(batch)
+                stmt = stmt.on_conflict_do_update(
+                    constraint="uq_synced_teacher_attendance",
+                    set_={c: getattr(stmt.excluded, c) for c in batch[0] if c not in {"id", "school_id", "attendance_date", "teacher_key"}},
+                )
+                await db.execute(stmt)
+            await db.commit()
+        return counts
 
     async def _sync_class_attendances(self, client, school_id: str, scope: dict) -> dict:
         """Sesi mengajar per mapel/kelas (fitur 'absensi per mapel' School ID).

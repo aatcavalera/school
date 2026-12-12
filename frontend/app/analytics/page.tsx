@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import AppShell from "@/components/AppShell";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, hasSchoolRole, loadMe, type Me } from "@/lib/api";
 
 type School = { id: string; name: string };
 type Analytics = {
@@ -78,6 +78,9 @@ export default function AnalyticsPage() {
 
 function Portal({ data, insights, schoolId, onCorrected }: { data: Analytics; insights: Insights | null; schoolId:string; onCorrected: () => void }) {
   const e = data.executive;
+  const [me, setMe] = useState<Me | null>(null);
+  useEffect(() => { loadMe().then(setMe).catch(() => {}); }, []);
+  const canCorrect = hasSchoolRole(me, schoolId, "operator");
   const studentGenderMissing = data.students.by_gender.find((row) => row.name === "Belum terisi")?.value || 0;
   const teacherGenderMissing = data.teachers.by_gender.find((row) => row.name === "Belum terisi")?.value || 0;
   const studentGenderPresentation = [
@@ -100,7 +103,7 @@ function Portal({ data, insights, schoolId, onCorrected }: { data: Analytics; in
       title="Jenis kelamin siswa tidak lengkap di School ID"
       message={`${format(studentGenderMissing)} siswa tidak memiliki nilai resmi. Pola nama lengkap mengestimasi ${format(data.students.gender_estimate.estimated)} siswa dengan confidence rata-rata ${Math.round(data.students.gender_estimate.average_confidence*100)}%; ${format(data.students.gender_estimate.unresolved)} tetap belum dapat ditentukan. Estimasi ditandai dan tidak menimpa School ID.`}
     />}
-    {studentGenderMissing > 0 && <GenderReviewPanel schoolId={schoolId} onCorrected={onCorrected} />}
+    {studentGenderMissing > 0 && canCorrect && <GenderReviewPanel schoolId={schoolId} onCorrected={onCorrected} />}
     <section className="mb-8 grid grid-cols-1 gap-4 xl:grid-cols-12">
       <Panel title="Siswa per Tingkat" className="xl:col-span-5">
         <ResponsiveContainer width="100%" height={250}>

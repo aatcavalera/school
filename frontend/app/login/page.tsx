@@ -17,7 +17,9 @@ export default function LoginPage() {
     setLoading(true);
     try {
       await login(username, password);
-      router.push("/analytics");
+      // Kembali ke halaman asal (mis. /tv) setelah sesi habis; hanya path internal.
+      const next = new URLSearchParams(window.location.search).get("next") || "";
+      router.push(next.startsWith("/") && !next.startsWith("//") ? next : "/analytics");
     } catch (err: any) {
       setError(err.message);
     } finally {

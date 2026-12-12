@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from pydantic import BaseModel
 
-from app.access import CurrentUser, get_current_user, require_school_access, resolve_school_id
+from app.access import CurrentUser, get_current_user, require_school_access, require_school_role, require_super_admin, resolve_school_id
 from app.cache import analytics_cache
 from app.db import get_db
 from app.models_multitenant import (
@@ -340,7 +340,7 @@ async def set_gender_override(
     db: AsyncSession = Depends(get_db),
 ):
     selected = await resolve_school_id(db, user, school_id)
-    await require_school_access(db, user, selected)
+    await require_school_role(db, user, selected, "operator")
 
     if payload.entity_type not in ENTITY_MODELS:
         raise HTTPException(status_code=400, detail="entity_type harus 'student' atau 'teacher'")

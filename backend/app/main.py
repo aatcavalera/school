@@ -10,6 +10,8 @@ from sqlalchemy import text
 from app.config import settings
 from app.db import engine
 from app.routers import admin_users, analytics, auth, dashboard, import_data, operations, settings_router, sync_admin
+from app.routers.auth import set_session_cookie
+from app.security import renewed_token
 from app.telemetry import telemetry
 from app.logging_config import configure_logging
 
@@ -44,6 +46,9 @@ async def request_context(request: Request, call_next):
     request_id = request.headers.get("x-request-id") or uuid.uuid4().hex
     started = time.perf_counter()
     response = await call_next(request)
+    if response.status_code < 400 and request.url.path.startswith("/api/") and request.url.path != "/api/auth/logout":
+        if new_token := renewed_token(request.cookies.get("token")):
+            set_session_cookie(response, new_token)
     duration_ms = (time.perf_counter() - started) * 1000
     response.headers["x-request-id"] = request_id
     telemetry.observe_request(request.method, request.url.path, response.status_code, duration_ms)

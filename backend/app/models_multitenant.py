@@ -214,6 +214,33 @@ class SyncedDomainRecord(SourceEntityMixin, Base):
     data: Mapped[dict] = mapped_column(JSONB, default=dict)
 
 
+class SyncedTeacherAttendance(Base):
+    """Presensi harian (masuk-pulang) guru dari /school/attendance/re-teacher-attendance-per-school.
+
+    Sumber mengembalikan grid penuh guru x tanggal: guru yang tidak clock-in
+    tetap muncul dengan status "Absen" (dan "Weekend" untuk hari libur, yang
+    tidak disimpan). Sumber tidak memberi id guru yang stabil untuk baris
+    "Absen" (user_id null), jadi kunci guru diturunkan dari nama.
+    """
+
+    __tablename__ = "synced_teacher_attendances"
+    __table_args__ = (
+        UniqueConstraint("school_id", "attendance_date", "teacher_key", name="uq_synced_teacher_attendance"),
+        Index("ix_synced_teacher_attendance_school_date", "school_id", "attendance_date"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    school_id: Mapped[str] = mapped_column(ForeignKey("schools.id", ondelete="CASCADE"), index=True)
+    attendance_date: Mapped[date] = mapped_column(Date)
+    teacher_key: Mapped[str] = mapped_column(String(64))
+    teacher_name: Mapped[str] = mapped_column(String(255))
+    status: Mapped[str] = mapped_column(String(32))
+    clock_in_time: Mapped[str | None] = mapped_column(String(32))
+    clock_out_time: Mapped[str | None] = mapped_column(String(32))
+    reason: Mapped[str | None] = mapped_column(String(255))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    last_synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class SyncedStudentAttendance(Base):
     __tablename__ = "synced_student_attendances"
     __table_args__ = (

@@ -7,7 +7,7 @@ from app.db import get_db
 from app.job_queue import DEFAULT_INTERVALS, enqueue
 from app.models_multitenant import School, SyncJob, SyncRun
 from app.security import get_current_username
-from app.access import CurrentUser, accessible_school_ids, get_current_user, require_school_access
+from app.access import CurrentUser, accessible_school_ids, get_current_user, require_school_access, require_school_role
 from app.models_multitenant import AuditLog
 
 router = APIRouter(prefix="/api/sync", tags=["sync"])
@@ -32,7 +32,7 @@ async def enqueue_sync(payload: EnqueueRequest, user: CurrentUser = Depends(get_
         raise HTTPException(status_code=400, detail="Domain sinkronisasi belum didukung")
     if await db.get(School, payload.school_id) is None:
         raise HTTPException(status_code=404, detail="Sekolah tidak ditemukan")
-    await require_school_access(db, user, payload.school_id)
+    await require_school_role(db, user, payload.school_id, "operator")
     job_id = await enqueue(payload.school_id, payload.domain, payload.scope, priority=20)
     db.add(AuditLog(user_id=user.id, school_id=payload.school_id, action="sync.enqueue", details={"domain": payload.domain, "job_id": job_id}))
     await db.commit()
