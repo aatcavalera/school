@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import AppShell from "@/components/AppShell";
 import { apiFetch, loadMe, type Me } from "@/lib/api";
 
 type SchoolGrant = { school_id: string; role: string };
@@ -106,14 +105,7 @@ export default function AdminUsersPage() {
   const roleHint = ALL_ROLES.find((r) => r.value === newRole)?.hint;
 
   return (
-    <AppShell>
-      <h1 className="mb-1 text-xl font-bold text-slate-900 dark:text-white">Kelola User{isSuper ? " & Sekolah" : ""}</h1>
-      <p className="mb-6 text-sm text-slate-500">
-        {isSuper
-          ? "Buat user per sekolah (Admin Sekolah, Operator, Viewer) dengan memilih sekolahnya, atau user lintas sekolah (Diknas, Cluster, Super Admin)."
-          : "Sebagai Admin Sekolah, Anda dapat membuat dan mengelola user Operator dan Viewer untuk sekolah Anda."}
-      </p>
-
+    <>
       {error && <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>}
       {msg && (
         <div className={`mb-4 rounded-xl border p-3 text-sm ${msg.type === "ok" ? "border-green-200 bg-green-50 text-green-700" : "border-red-200 bg-red-50 text-red-700"}`}>
@@ -121,11 +113,14 @@ export default function AdminUsersPage() {
         </div>
       )}
 
-      <div className="mb-6 grid grid-cols-1 gap-4 xl:grid-cols-3">
-        <div className="rounded-xl border border-slate-100 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-slate-500">Buat User Baru</h2>
+      <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[22rem_minmax(0,1fr)]">
+        <div className="space-y-5 xl:sticky xl:top-24">
+        <section className="card">
+          <h2 className="card-title">Tambah pengguna</h2>
+          <p className="card-desc">{isSuper ? "Peran per sekolah atau lintas sekolah." : "Operator atau Viewer untuk sekolah Anda."}</p>
+          <div className="mt-4" />
           <form onSubmit={createUser} className="space-y-3">
-            <input placeholder="Username" value={newUsername} onChange={(e) => setNewUsername(e.target.value)} required minLength={3} maxLength={64} className="input w-full" />
+            <input placeholder="Nama pengguna" value={newUsername} onChange={(e) => setNewUsername(e.target.value)} required minLength={3} maxLength={64} className="input w-full" />
             <input type="password" placeholder="Password (min. 10 karakter)" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required minLength={10} className="input w-full" autoComplete="new-password" />
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-500">Peran</label>
@@ -154,34 +149,37 @@ export default function AdminUsersPage() {
                 </div>
               </div>
             )}
-            <button type="submit" disabled={creating} className="btn-primary w-full">{creating ? "Membuat..." : "Buat User"}</button>
+            <button type="submit" disabled={creating} className="btn-primary w-full">{creating ? "Membuat…" : "Tambah pengguna"}</button>
           </form>
+        </section>
+
+        <section className="card">
+          <h2 className="card-title">Hak akses per peran</h2>
+          <dl className="mt-3 space-y-3 text-sm">
+            {SCHOOL_ROLES.map((r) => (
+              <div key={r.value}>
+                <dt className="font-medium text-slate-800 dark:text-slate-100">{r.label}</dt>
+                <dd className="text-xs leading-relaxed text-slate-500">{r.hint}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
         </div>
 
-        {isSuper && <SchoolsPanel schools={schools} act={act} />}
-
-        {!isSuper && (
-          <div className="rounded-xl border border-slate-100 bg-white p-5 text-sm text-slate-600 shadow-sm dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 xl:col-span-2">
-            <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-slate-500">Hak Akses per Peran</h2>
-            <ul className="space-y-2">
-              {SCHOOL_ROLES.map((r) => (
-                <li key={r.value}><span className="font-semibold">{r.label}:</span> {r.hint}</li>
-              ))}
-            </ul>
-          </div>
-        )}
-      </div>
-
-      <div className="rounded-xl border border-slate-100 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-slate-500">Daftar User ({users.length})</h2>
+      <section className="card min-w-0">
+        <div className="mb-4 flex items-baseline justify-between">
+          <h2 className="card-title">Daftar pengguna</h2>
+          <span className="text-sm text-slate-500">{users.length} akun</span>
+        </div>
         <div className="space-y-3">
           {users.map((u) => (
             <UserCard key={u.id} user={u} schools={schools} isSuper={isSuper} handlers={handlers} />
           ))}
-          {users.length === 0 && <p className="text-sm text-slate-400">Belum ada user.</p>}
+          {users.length === 0 && <p className="py-8 text-center text-sm text-slate-400">Belum ada pengguna.</p>}
         </div>
+      </section>
       </div>
-    </AppShell>
+    </>
   );
 }
 
@@ -208,16 +206,16 @@ function UserCard({
   const ungranted = schools.filter((s) => !user.schools.some((g) => g.school_id === s.id));
 
   return (
-    <div className="rounded-lg border border-slate-100 p-4 dark:border-slate-800">
+    <div className="rounded-lg border border-slate-100 p-4 transition hover:border-slate-200 dark:border-slate-800">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <span className="font-semibold">{user.username}</span>
-          <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-500 dark:bg-slate-800">{roleLabel(user.role)}</span>
+          <span className="font-semibold text-slate-900 dark:text-white">{user.username}</span>
+          <span className="ml-2 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800">{roleLabel(user.role)}</span>
           {user.is_self && <span className="ml-2 text-[11px] text-slate-400">(akun Anda)</span>}
         </div>
         {!user.is_self && (
           <div className="flex gap-2">
-            <button onClick={() => setShowPassword((v) => !v)} className="btn-secondary text-xs">Ganti Password</button>
+            <button onClick={() => setShowPassword((v) => !v)} className="btn-secondary text-xs">Ganti password</button>
             <button onClick={() => handlers.remove(user)} className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50">Hapus</button>
           </div>
         )}
@@ -229,7 +227,7 @@ function UserCard({
           className="mb-3 flex flex-wrap items-center gap-2"
         >
           <input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="Password baru (min. 10 karakter)" minLength={10} required className="input text-xs" autoComplete="new-password" />
-          <button type="submit" className="btn-primary text-xs">Simpan Password</button>
+          <button type="submit" className="btn-primary text-xs">Simpan password</button>
         </form>
       )}
 
@@ -283,120 +281,13 @@ function UserCard({
               </label>
             ))}
           </div>
-          <button onClick={() => handlers.diknas(user.id, diknasCategories)} className="btn-secondary text-xs">Simpan Scope</button>
+          <button onClick={() => handlers.diknas(user.id, diknasCategories)} className="btn-secondary text-xs">Simpan scope</button>
         </div>
       )}
 
       {["cluster", "super_admin", "admin"].includes(user.role) && (
         <p className="text-xs text-slate-400">Akses ke semua sekolah aktif, tidak perlu diatur per sekolah.</p>
       )}
-    </div>
-  );
-}
-
-function SchoolsPanel({ schools, act }: { schools: SchoolRow[]; act: (fn: () => Promise<unknown>, ok: string) => Promise<void> }) {
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [category, setCategory] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [editId, setEditId] = useState<string | null>(null);
-  const [editUser, setEditUser] = useState("");
-  const [editPass, setEditPass] = useState("");
-
-  async function addSchool(e: React.FormEvent) {
-    e.preventDefault();
-    setSaving(true);
-    await act(
-      () => apiFetch("/api/admin/users/schools", {
-        method: "POST",
-        body: JSON.stringify({ username, password, category: category || null }),
-      }).then((r: any) => { setUsername(""); setPassword(""); setCategory(""); return r; }),
-      "Sekolah berhasil ditambahkan. Sinkronisasi awal berjalan di latar belakang (sekitar 5-15 menit sampai data tampil).",
-    );
-    setSaving(false);
-  }
-
-  async function saveConnection(schoolId: string) {
-    setSaving(true);
-    await act(
-      () => apiFetch(`/api/admin/users/schools/${schoolId}/connection`, { method: "PUT", body: JSON.stringify({ username: editUser, password: editPass }) })
-        .then(() => { setEditId(null); setEditPass(""); }),
-      "Akun School ID diperbarui dan berhasil login.",
-    );
-    setSaving(false);
-  }
-
-  return (
-    <div className="rounded-xl border border-slate-100 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 xl:col-span-2">
-      <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-slate-500">Sekolah ({schools.length})</h2>
-
-      <form onSubmit={addSchool} className="mb-4 rounded-lg border border-dashed border-blue-200 bg-blue-50/50 p-3 dark:border-blue-900 dark:bg-blue-950/20">
-        <p className="mb-2 text-sm font-semibold text-slate-700 dark:text-slate-200">Tambah Sekolah</p>
-        <p className="mb-2 text-[11px] text-slate-500">
-          Masukkan akun login School ID (dashboard.skul.id) milik sekolah. Nama sekolah diambil otomatis setelah login berhasil; password disimpan terenkripsi.
-        </p>
-        <div className="flex flex-wrap items-end gap-2">
-          <input placeholder="Username School ID" value={username} onChange={(e) => setUsername(e.target.value)} required className="input" autoComplete="off" />
-          <input type="password" placeholder="Password School ID" value={password} onChange={(e) => setPassword(e.target.value)} required className="input" autoComplete="new-password" />
-          <select value={category} onChange={(e) => setCategory(e.target.value)} className="input">
-            <option value="">Kategori (opsional)</option>
-            {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-          </select>
-          <button type="submit" disabled={saving} className="btn-primary">{saving ? "Memeriksa login..." : "Tambah Sekolah"}</button>
-        </div>
-      </form>
-
-      <div className="space-y-2">
-        {schools.map((s) => (
-          <div key={s.id} className={`rounded-lg border px-3 py-2 dark:border-slate-800 ${s.is_active ? "border-slate-100" : "border-slate-100 bg-slate-50 opacity-70 dark:bg-slate-900/50"}`}>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className="text-sm font-medium">
-                  {s.name}
-                  {!s.is_active && <span className="ml-2 rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-600">NONAKTIF</span>}
-                </p>
-                <p className="text-[11px] text-slate-400">
-                  {s.code} · akun {s.connection?.username || "-"} · sinkron terakhir {s.last_sync_at ? new Date(s.last_sync_at).toLocaleString("id-ID") : "belum pernah"}
-                </p>
-                {s.connection?.last_error && <p className="text-[11px] text-red-600">{s.connection.last_error}</p>}
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  value={s.category || ""}
-                  onChange={(e) => e.target.value && act(() => apiFetch(`/api/admin/users/schools/${s.id}/category`, { method: "PUT", body: JSON.stringify({ category: e.target.value }) }), "Kategori sekolah diperbarui.")}
-                  className="input text-xs"
-                >
-                  <option value="" disabled>Kategori</option>
-                  {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-                </select>
-                <button
-                  onClick={() => { setEditId(editId === s.id ? null : s.id); setEditUser(s.connection?.username || ""); setEditPass(""); }}
-                  className="btn-secondary text-xs"
-                >
-                  Ganti Akun School ID
-                </button>
-                <button
-                  onClick={() => {
-                    if (s.is_active && !window.confirm(`Nonaktifkan ${s.name}? Sinkronisasi berhenti dan sekolah disembunyikan dari dashboard. Data tidak dihapus.`)) return;
-                    act(() => apiFetch(`/api/admin/users/schools/${s.id}/active`, { method: "PUT", body: JSON.stringify({ is_active: !s.is_active }) }), s.is_active ? "Sekolah dinonaktifkan." : "Sekolah diaktifkan kembali.");
-                  }}
-                  className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${s.is_active ? "border-red-200 text-red-600 hover:bg-red-50" : "border-green-200 text-green-700 hover:bg-green-50"}`}
-                >
-                  {s.is_active ? "Nonaktifkan" : "Aktifkan"}
-                </button>
-              </div>
-            </div>
-            {editId === s.id && (
-              <form onSubmit={(e) => { e.preventDefault(); saveConnection(s.id); }} className="mt-2 flex flex-wrap items-center gap-2">
-                <input value={editUser} onChange={(e) => setEditUser(e.target.value)} placeholder="Username School ID" required className="input text-xs" autoComplete="off" />
-                <input type="password" value={editPass} onChange={(e) => setEditPass(e.target.value)} placeholder="Password School ID" required className="input text-xs" autoComplete="new-password" />
-                <button type="submit" disabled={saving} className="btn-primary text-xs">{saving ? "Memeriksa..." : "Simpan & Uji Login"}</button>
-              </form>
-            )}
-          </div>
-        ))}
-        {schools.length === 0 && <p className="text-sm text-slate-400">Belum ada sekolah terdaftar.</p>}
-      </div>
     </div>
   );
 }
